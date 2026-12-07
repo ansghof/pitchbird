@@ -1,0 +1,25 @@
+[package]
+name = "pitchbird"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Steer a bird with your singing voice and eat the notes on the staff."
+
+[dependencies]
+bevy = "0.20"
+
+# Fast-ish dev builds: optimise dependencies, keep our own crate debuggable.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+strip = "debuginfo"
