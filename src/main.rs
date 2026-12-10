@@ -1,10 +1,18 @@
 //! Pitchbird: steer a bird with your singing voice and eat the notes on the staff.
 
+mod bird;
 mod calibration;
 mod game;
+mod level;
 mod menu;
-#[allow(dead_code)] // note placement is used once songs arrive (step 3)
+mod mic;
+mod midi;
+mod notation;
+mod pitch;
+mod preview;
+mod songs;
 mod staff;
+mod tuner;
 mod voice;
 
 use bevy::prelude::*;
@@ -31,14 +39,33 @@ fn main() {
         }))
         .insert_resource(ClearColor(Color::srgb(0.96, 0.94, 0.88)))
         .init_state::<AppState>()
+        .init_resource::<level::Song>()
         .add_systems(Startup, spawn_camera)
         .add_plugins((
             voice::VoicePlugin,
             menu::MenuPlugin,
             calibration::CalibrationPlugin,
             game::GamePlugin,
+            bird::BirdPlugin,
+            tuner::TunerPlugin,
+            preview::PreviewPlugin,
+            FontPlugin,
         ))
         .run();
+}
+
+/// Replaces Bevy's built-in font, which has no umlauts.
+struct FontPlugin;
+
+impl Plugin for FontPlugin {
+    fn build(&self, app: &mut App) {
+        let font =
+            Font::from_bytes(include_bytes!("../assets/fonts/FiraSans-Regular.ttf").to_vec());
+        app.world_mut()
+            .resource_mut::<Assets<Font>>()
+            .insert(AssetId::default(), font)
+            .expect("the default font slot accepts a font");
+    }
 }
 
 fn spawn_camera(mut commands: Commands) {
