@@ -34,6 +34,24 @@ pub fn note_y(midi: u8) -> f32 {
     line_y(0) + steps_from_bottom as f32 * LINE_SPACING / 2.0
 }
 
+/// Like [`note_y`] for a fractional pitch, moving smoothly between the natural
+/// notes, so that a voice slightly off a note lands slightly off its position.
+pub fn pitch_y(midi: f32) -> f32 {
+    // Pitch classes of the naturals, plus the next C.
+    const NATURALS: [f32; 8] = [0.0, 2.0, 4.0, 5.0, 7.0, 9.0, 11.0, 12.0];
+    let midi = midi.clamp(0.0, 127.0);
+    let octave = (midi / 12.0).floor();
+    let class = midi - octave * 12.0;
+    let step = NATURALS
+        .iter()
+        .rposition(|&n| n <= class)
+        .unwrap_or(0)
+        .min(6);
+    let fraction = (class - NATURALS[step]) / (NATURALS[step + 1] - NATURALS[step]);
+    let index = octave * 7.0 + step as f32 + fraction;
+    line_y(0) + (index - bottom_line_index() as f32) * LINE_SPACING / 2.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,6 +67,15 @@ mod tests {
     fn sharps_sit_on_the_natural_below() {
         assert_eq!(note_y(61), note_y(60)); // C#4 on C4
         assert_eq!(note_y(66), note_y(65)); // F#4 on F4
+    }
+
+    #[test]
+    fn pitch_positions_agree_with_notes_and_interpolate() {
+        for midi in [60u8, 62, 64, 65, 71, 72] {
+            assert_eq!(pitch_y(f32::from(midi)), note_y(midi));
+        }
+        assert_eq!(pitch_y(61.0), (note_y(60) + note_y(62)) / 2.0);
+        assert_eq!(pitch_y(71.5), (note_y(71) + note_y(72)) / 2.0);
     }
 
     #[test]

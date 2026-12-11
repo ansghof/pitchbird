@@ -7,6 +7,7 @@ description = "Steer a bird with your singing voice and eat the notes on the sta
 
 [dependencies]
 bevy = "0.20"
+midly = { version = "0.5", default-features = false, features = ["std"] }
 
 # Fast-ish dev builds: optimise dependencies, keep our own crate debuggable.
 [profile.dev]
@@ -23,3 +24,25 @@ lto = "thin"
 inherits = "release"
 opt-level = "s"
 strip = "debuginfo"
+
+# Microphone capture. cpal cannot record in the browser, so the web build talks
+# to Web Audio directly.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpal = "0.18"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AnalyserNode",
+    "AudioContext",
+    "AudioNode",
+    "BaseAudioContext",
+    "MediaDevices",
+    "MediaStream",
+    "MediaStreamAudioSourceNode",
+    "MediaStreamConstraints",
+    "Navigator",
+    "Window",
+] }
