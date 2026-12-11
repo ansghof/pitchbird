@@ -8,9 +8,11 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::AppState;
 use crate::bird::{self, Bird};
-use crate::level::Song;
+use crate::level::{LevelNote, Song};
 use crate::notation::{NoteArt, NoteValue, written_y};
+use crate::particles;
 use crate::preview::Preview;
+use crate::scoring;
 use crate::settings::Settings;
 use crate::staff::{LINE_COUNT, LINE_SPACING, line_y, pitch_y};
 use crate::tuner::TunerTarget;
@@ -62,7 +64,8 @@ pub const SCROLL_SPEED: f32 = 180.0;
 const SHEET_HEIGHT: f32 = 430.0;
 /// The sheet reaches a little further down, to hold the lyrics.
 const SHEET_Y: f32 = -15.0;
-/// A note can be caught from this far in front of the mouth.
+/// A note can be caught from this far in front of the mouth to this far past
+/// it, or half way to the next note if that is closer.
 const CATCH_WIDTH: f32 = 40.0;
 
 /// Height of the lyrics: below the bird, even when it is at its lowest.
@@ -70,6 +73,9 @@ const LYRICS_Y: f32 = -210.0;
 
 const INK: Color = Color::srgb(0.15, 0.15, 0.2);
 const BUTTON: Color = Color::srgb(0.20, 0.33, 0.55);
+/// Rating colours: in tune, or only nearly.
+const GOOD: Color = Color::srgb(0.08, 0.48, 0.16);
+const SO_SO: Color = Color::srgb(0.62, 0.38, 0.05);
 /// The syllable to sing now.
 const SINGING: Color = Color::srgb(0.85, 0.35, 0.02);
 /// The background, used for the inside of open note heads.
@@ -82,6 +88,8 @@ struct Session {
     verse: usize,
     /// Points from the verses before this one.
     score: u32,
+    combo: u32,
+    best_combo: u32,
 }
 
 /// Progress through the current verse.
@@ -92,6 +100,9 @@ pub struct Progress {
     /// Semitones between what is written and what the player sings.
     transpose: f32,
     score: u32,
+    /// Notes sung in tune in a row, up to now.
+    combo: u32,
+    best_combo: u32,
     eaten: usize,
     resolved: usize,
     total: usize,
@@ -112,8 +123,10 @@ struct Note {
     midi: u8,
     time: f32,
     y: f32,
-    /// Closest the bird has been while the note was in reach.
-    best_miss: f32,
+    /// How far before and after the mouth the voice counts for this note.
+    reach: (f32, f32),
+    /// How many semitones off the voice was, while in reach.
+    errors: Vec<f32>,
 }
 
 /// A syllable of the lyrics, lit up while its note is to be sung.
@@ -148,17 +161,6 @@ fn flight_span() -> (f32, f32) {
 fn target_height(midi: f32, transpose: f32) -> f32 {
     let (bottom, top) = flight_span();
     pitch_y(midi - transpose).clamp(bottom, top)
-}
-
-/// Points and rating for passing a note at the given vertical distance, or
-/// `None` if it was missed.
-fn rate(distance: f32) -> Option<(u32, &'static str)> {
-    match distance {
-        d if d <= 7.0 => Some((100, "Perfekt!")),
-        d if d <= 15.0 => Some((70, "Gut")),
-        d if d <= 26.0 => Some((40, "Knapp")),
-        _ => None,
-    }
 }
 
 fn spawn_level(
@@ -200,13 +202,25 @@ fn spawn_level(
         transpose: transposition.semitones,
         total: song.notes.len(),
         score: session.score,
+        combo: session.combo,
+        best_combo: session.best_combo,
         more_verses: session.verse + 1 < song.verse_count(),
         ..default()
     });
 
     let art = NoteArt::new(&mut meshes, &mut materials, INK, PAPER);
-    for note in &song.notes {
+    for (index, note) in song.notes.iter().enumerate() {
         let head_y = written_y(note.midi, song.flats);
+        // Half the way to a neighbour at most, so that no moment counts twice.
+        let share = |other: Option<&LevelNote>| {
+            other.map_or(CATCH_WIDTH, |other| {
+                ((other.time - note.time).abs() * SCROLL_SPEED / 2.0).min(CATCH_WIDTH)
+            })
+        };
+        let reach = (
+            share(index.checked_sub(1).map(|i| &song.notes[i])),
+            share(song.notes.get(index + 1)),
+        );
         commands
             .spawn((
                 DespawnOnExit(AppState::Playing),
@@ -216,7 +230,8 @@ fn spawn_level(
                     // Where the bird is when singing it; sharps sit above
                     // the position they are written at.
                     y: pitch_y(f32::from(note.midi)),
-                    best_miss: f32::INFINITY,
+                    reach,
+                    errors: Vec::new(),
                 },
                 // Off screen until the first update places it.
                 Transform::from_xyz(10_000.0, head_y, 5.0),
@@ -351,61 +366,66 @@ fn fly_bird(
     }
 }
 
-/// Moves the notes and decides, as each passes the mouth, whether it was eaten.
+/// Moves the notes, listens while each passes the mouth, and then judges it.
 fn play_notes(
     mut commands: Commands,
     time: Res<Time>,
     settings: Res<Settings>,
     voice: Res<VoicePitch>,
     mut progress: ResMut<Progress>,
-    bird: Single<(&mut Bird, &Transform), Without<Note>>,
+    mut bird: Single<&mut Bird>,
     mut notes: Query<(Entity, &mut Note, &mut Transform)>,
 ) {
     progress.seconds += time.delta_secs() * settings.speed();
-    let (mut bird, bird_transform) = bird.into_inner();
 
     for (entity, mut note, mut transform) in &mut notes {
         let x = MOUTH_X + (note.time - progress.seconds) * SCROLL_SPEED;
         transform.translation.x = x;
 
-        // Only a singing bird eats, so that sinking silently scores nothing.
-        let in_reach = (x - MOUTH_X).abs() <= CATCH_WIDTH;
-        if in_reach && voice.midi.is_some() {
-            let distance = (bird_transform.translation.y - note.y).abs();
-            note.best_miss = note.best_miss.min(distance);
+        let (before, after) = note.reach;
+        if (MOUTH_X - after..=MOUTH_X + before).contains(&x)
+            && let Some(sung) = voice.midi
+        {
+            let wanted = f32::from(note.midi) + progress.transpose;
+            note.errors.push((sung - wanted).abs());
         }
-
-        // Eaten at the mouth if close enough; otherwise it may still be caught
-        // until it is out of reach.
-        let rating = rate(note.best_miss);
-        let (eat, missed) = (
-            x <= MOUTH_X && rating.is_some(),
-            x < MOUTH_X - CATCH_WIDTH && rating.is_none(),
-        );
-        if !(eat || missed) {
+        if x >= MOUTH_X - after {
             continue;
         }
+
         progress.resolved += 1;
-        if let (true, Some((points, word))) = (eat, rating) {
-            progress.score += points;
-            progress.eaten += 1;
-            bird.chomp();
-            commands.spawn((
-                DespawnOnExit(AppState::Playing),
-                Popup { age: 0.0 },
-                Text2d::new(format!("{word} +{points}")),
-                TextFont::from_font_size(24.0),
-                TextColor(Color::srgb(0.15, 0.5, 0.2)),
-                Transform::from_xyz(MOUTH_X + 30.0, note.y + 40.0, 20.0),
-            ));
-            commands.entity(entity).despawn();
-        } else {
+        let verdict = scoring::judge(&note.errors);
+        progress.combo = match verdict {
+            Some(v) if v.in_tune => progress.combo + 1,
+            _ => 0,
+        };
+        progress.best_combo = progress.best_combo.max(progress.combo);
+
+        let Some(verdict) = verdict else {
             // A missed note keeps scrolling, but is no longer judged.
             commands
                 .entity(entity)
                 .remove::<Note>()
                 .insert(Passing { time: note.time });
+            continue;
+        };
+        let multiplier = scoring::multiplier(progress.combo);
+        let points = verdict.points * multiplier;
+        progress.score += points;
+        progress.eaten += 1;
+        bird.chomp();
+        if verdict.in_tune {
+            particles::burst(&mut commands, Vec2::new(MOUTH_X, note.y), multiplier);
         }
+        commands.spawn((
+            DespawnOnExit(AppState::Playing),
+            Popup { age: 0.0 },
+            Text2d::new(format!("{} +{points}", verdict.word)),
+            TextFont::from_font_size(if verdict.in_tune { 28.0 } else { 22.0 }),
+            TextColor(if verdict.in_tune { GOOD } else { SO_SO }),
+            Transform::from_xyz(MOUTH_X + 40.0, note.y + 40.0, 40.0),
+        ));
+        commands.entity(entity).despawn();
     }
 }
 
@@ -469,14 +489,21 @@ fn update_hud(
         let verse = session.verse + 1;
         score.0 += &format!("    Strophe {verse} von {}", song.verse_count());
     }
+    if progress.combo >= 2 {
+        score.0 += &format!("\nKombo {}", progress.combo);
+        let multiplier = scoring::multiplier(progress.combo);
+        if multiplier > 1 {
+            score.0 += &format!("  ×{multiplier}");
+        }
+    }
     if let Some(error) = &mic.error {
         score.0 += &format!("\nKein Mikrofon: {error}");
     }
     // Between verses, the question about the next one says it all.
     result.0 = if progress.finished() && !progress.more_verses {
         format!(
-            "Geschafft! {} von {} Noten, {} Punkte\nEnter: nochmal    Esc: Menü",
-            progress.eaten, progress.total, progress.score
+            "Geschafft! {} von {} Noten, {} Punkte\nLängste Kombo: {}\nEnter: nochmal    Esc: Menü",
+            progress.eaten, progress.total, progress.score, progress.best_combo
         )
     } else {
         String::new()
@@ -595,6 +622,8 @@ fn on_after_verse(
 fn next_verse(progress: &Progress, session: &mut Session, next: &mut NextState<AppState>) {
     session.verse += 1;
     session.score = progress.score;
+    session.combo = progress.combo;
+    session.best_combo = progress.best_combo;
     // Re-entering the state rebuilds the level.
     next.set(AppState::Playing);
 }
@@ -634,14 +663,5 @@ mod tests {
         let (bottom, top) = flight_span();
         assert_eq!(target_height(20.0, 0.0), bottom);
         assert_eq!(target_height(110.0, 0.0), top);
-    }
-
-    #[test]
-    fn closer_passes_score_more() {
-        assert_eq!(rate(0.0).map(|r| r.0), Some(100));
-        assert_eq!(rate(12.0).map(|r| r.0), Some(70));
-        assert_eq!(rate(24.0).map(|r| r.0), Some(40));
-        assert_eq!(rate(48.0), None);
-        assert_eq!(rate(f32::INFINITY), None);
     }
 }

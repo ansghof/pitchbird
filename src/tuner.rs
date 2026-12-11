@@ -28,7 +28,7 @@ const NEEDLE_WIDTH: f32 = 8.0;
 /// Semitones shown to either side of the target.
 const SPAN: f32 = 3.0;
 /// Within this many semitones the note counts as in tune.
-const IN_TUNE: f32 = 0.5;
+pub const IN_TUNE: f32 = 0.5;
 
 const INK: Color = Color::srgb(0.15, 0.15, 0.2);
 const GOOD: Color = Color::srgb(0.15, 0.6, 0.25);

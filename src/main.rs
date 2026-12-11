@@ -10,8 +10,10 @@ mod metronome;
 mod mic;
 mod midi;
 mod notation;
+mod particles;
 mod pitch;
 mod preview;
+mod scoring;
 mod settings;
 mod songs;
 mod staff;
@@ -56,6 +58,7 @@ fn main() {
             preview::PreviewPlugin,
             settings::SettingsPlugin,
             metronome::MetronomePlugin,
+            particles::ParticlePlugin,
             FontPlugin,
         ))
         .run();

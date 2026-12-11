@@ -17,6 +17,10 @@ Triff die Töne, damit der Vogel die Noten frisst. Das Stimmgerät unten zeigt d
 
 Vor dem Start spielt das Spiel den ersten Ton vor, mit T hörst du jederzeit den nächsten. Währenddessen pausiert das Level und das Mikrofon wird ignoriert, damit der Vogel nicht auf die Lautsprecher reagiert.
 
+## Punkte
+
+Es zählt, wie genau du den Ton triffst: bis zu 100 Punkte pro Note, je weiter daneben, desto weniger, und ab zwei Halbtönen gar keine. Bleibst du im grünen Bereich des Stimmgeräts (höchstens ein halber Halbton daneben), sprühen Funken, und mehrere solche Noten hintereinander ergeben eine Kombo: ab 3 zählen die Punkte doppelt, ab 6 dreifach, ab 10 vierfach.
+
 ## Einstellungen
 
 Im Menü unter „Einstellungen“:
