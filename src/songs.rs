@@ -107,8 +107,8 @@ pub const ALL: &[BuiltIn] = &[
             (F, 1.0), (F, 1.0), (E, 1.0), (E, 1.0), (D, 1.0), (D, 1.0), (C, 2.0),
         ],
         verses: &[
-            "Mor-gen kommt der Weih-nachts-mann, kommt mit sei-nen Ga- _ ben. Trom-mel, Pfei-fen und Ge-wehr, Fahn und Sä-bel und noch mehr, ja, ein gan-zes Krie-ges-heer möcht ich ger-ne ha- _ ben.",
-            "Bring uns, lie-ber Weih-nachts-mann, bring auch mor-gen, brin- _ ge Mus-ke-tier und Gre-na-dier, Zot-tel-bär und Pan-ther-tier, Ross und E-sel, Schaf und Stier, lau-ter schö-ne Din- _ ge.",
+            "Mor-gen kommt der Weih-nachts-mann, kommt mit sei-nen Ga- _ ben. Ted-dy-bär und Pup-pen-haus, Bü-cher, Ball und Ku-schel-maus, ei-nen sü-ßen Weih-nachts-schmaus möcht ich ger-ne ha- _ ben.",
+            "Bring uns, lie-ber Weih-nachts-mann, bring auch mor-gen, brin- _ ge Bunt-stift, Far-ben und Pa-pier, Zot-tel-bär und Pan-ther-tier, Ross und E-sel, Schaf und Stier, lau-ter schö-ne Din- _ ge.",
             "Doch du weißt ja un-sern Wunsch, kennst ja uns-re Her- _ zen. Kin-der, Va-ter und Ma-ma, auch so-gar der Groß-pa-pa, al-le, al-le sind wir da, war-ten dein mit Schmer- _ zen.",
         ],
     },

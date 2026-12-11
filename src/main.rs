@@ -13,6 +13,7 @@ mod notation;
 mod particles;
 mod pitch;
 mod preview;
+mod results;
 mod scoring;
 mod settings;
 mod songs;
@@ -30,6 +31,7 @@ pub enum AppState {
     Calibration,
     Settings,
     Playing,
+    Results,
 }
 
 fn main() {
@@ -59,6 +61,7 @@ fn main() {
             settings::SettingsPlugin,
             metronome::MetronomePlugin,
             particles::ParticlePlugin,
+            results::ResultsPlugin,
             FontPlugin,
         ))
         .run();

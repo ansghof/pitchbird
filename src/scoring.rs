@@ -1,15 +1,83 @@
-//! How well a note was sung: points for how close the pitch was, and combos
-//! for several notes in tune in a row.
+//! How well notes were sung: points for how close the pitch was, combos for
+//! several notes in tune in a row, and the tally for the whole song.
 
 use crate::tuner::IN_TUNE;
 
 /// Further off than this, in semitones, the note is missed.
-const MISS: f32 = 2.0;
+pub const MISS: f32 = 2.0;
 /// Fewer measurements than this are a click or a cough, not a sung note.
 const FEWEST_SAMPLES: usize = 4;
 /// `(semitones off, points)`: full points close to the note, falling steeply.
 /// In between, points change evenly.
 const CURVE: [(f32, f32); 4] = [(0.1, 100.0), (IN_TUNE, 60.0), (1.0, 20.0), (MISS, 5.0)];
+
+/// Entering this many seconds after the beat still counts as on time.
+const ON_TIME: f32 = 0.08;
+/// This late or later, a note gets the least timing credit.
+const LATE: f32 = 0.22;
+/// Share of the overall mark that is pitch; the rest is timing.
+const PITCH_WEIGHT: f32 = 0.7;
+
+/// How well the beat was hit, from 0 to 1, given when the voice reached the
+/// note, in seconds after its beat. Being early is fine: that is how a held or
+/// repeated note sounds.
+pub fn timing(delay: f32) -> f32 {
+    1.0 - 0.8 * ((delay - ON_TIME) / (LATE - ON_TIME)).clamp(0.0, 1.0)
+}
+
+/// Everything sung so far in one go at a song.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Tally {
+    /// Notes that have passed.
+    pub notes: u32,
+    pub hit: u32,
+    pub score: u32,
+    pub best_combo: u32,
+    /// Sums over all notes; a missed one adds nothing.
+    pitch: f32,
+    timing: f32,
+}
+
+impl Tally {
+    /// Counts a note that has passed: its verdict and timing, if it was hit.
+    pub fn add(&mut self, hit: Option<(Verdict, f32)>) {
+        self.notes += 1;
+        if let Some((verdict, timing)) = hit {
+            self.hit += 1;
+            self.pitch += verdict.points as f32 / CURVE[0].1;
+            self.timing += timing;
+        }
+    }
+
+    /// How accurate the pitch was, from 0 to 1.
+    pub fn pitch(&self) -> f32 {
+        self.pitch / self.notes.max(1) as f32
+    }
+
+    /// How well the beat was kept, from 0 to 1.
+    pub fn timing(&self) -> f32 {
+        self.timing / self.notes.max(1) as f32
+    }
+
+    /// The score for singing every note so far perfectly.
+    pub fn best_possible(&self) -> u32 {
+        (1..=self.notes)
+            .map(|combo| CURVE[0].1 as u32 * multiplier(combo))
+            .sum()
+    }
+
+    /// One to five stars.
+    pub fn stars(&self) -> u32 {
+        let mark = PITCH_WEIGHT * self.pitch() + (1.0 - PITCH_WEIGHT) * self.timing();
+        match mark {
+            m if m >= 0.85 => 5,
+            m if m >= 0.7 => 4,
+            m if m >= 0.5 => 3,
+            m if m >= 0.3 => 2,
+            _ => 1,
+        }
+    }
+}
 
 /// The judgement on a note that was hit.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,6 +184,43 @@ mod tests {
     fn a_blip_is_not_a_note() {
         assert_eq!(judge(&[0.0; FEWEST_SAMPLES - 1]), None);
         assert_eq!(judge(&[]), None);
+    }
+
+    #[test]
+    fn late_entries_lose_timing_credit() {
+        assert_eq!(timing(-0.2), 1.0);
+        assert_eq!(timing(ON_TIME), 1.0);
+        assert!(timing(0.15) < 1.0 && timing(0.15) > timing(LATE));
+        assert_eq!(timing(1.0), timing(LATE));
+    }
+
+    #[test]
+    fn a_perfect_song_gets_five_stars_and_all_points() {
+        let mut tally = Tally::default();
+        for combo in 1..=12 {
+            let verdict = steady(0.0).unwrap();
+            tally.score += verdict.points * multiplier(combo);
+            tally.add(Some((verdict, 1.0)));
+        }
+        assert_eq!(tally.score, tally.best_possible());
+        assert_eq!(tally.stars(), 5);
+        assert_eq!((tally.pitch(), tally.timing()), (1.0, 1.0));
+    }
+
+    #[test]
+    fn missed_notes_lower_the_marks() {
+        let mut tally = Tally::default();
+        tally.add(Some((steady(0.0).unwrap(), 1.0)));
+        tally.add(None);
+        assert_eq!((tally.pitch(), tally.timing()), (0.5, 0.5));
+        assert_eq!(tally.stars(), 3);
+    }
+
+    #[test]
+    fn singing_nothing_still_gets_one_star() {
+        let mut tally = Tally::default();
+        tally.add(None);
+        assert_eq!(tally.stars(), 1);
     }
 
     #[test]

@@ -21,6 +21,8 @@ Vor dem Start spielt das Spiel den ersten Ton vor, mit T hörst du jederzeit den
 
 Es zählt, wie genau du den Ton triffst: bis zu 100 Punkte pro Note, je weiter daneben, desto weniger, und ab zwei Halbtönen gar keine. Bleibst du im grünen Bereich des Stimmgeräts (höchstens ein halber Halbton daneben), sprühen Funken, und mehrere solche Noten hintereinander ergeben eine Kombo: ab 3 zählen die Punkte doppelt, ab 6 dreifach, ab 10 vierfach.
 
+Nach der letzten Strophe (oder wenn du nach einer Strophe aufhörst) kommt die Auswertung: erreichte und mögliche Punkte, Tongenauigkeit und Takt in Prozent und eine Bewertung mit einem bis fünf Sternen. Für den Takt zählt, ob du jeden Ton rechtzeitig triffst; die Sterne richten sich zu 70 % nach der Tonhöhe und zu 30 % nach dem Takt.
+
 ## Einstellungen
 
 Im Menü unter „Einstellungen“:
@@ -65,7 +67,7 @@ Jeder Stand auf `main` wird nach erfolgreicher CI auf GitHub Pages veröffentlic
 | Pfeil hoch / W | Ton höher (Ersatz für die Stimme) |
 | Pfeil runter / S | Ton tiefer |
 | Leertaste | Ton halten |
-| Enter | Ton in der Kalibrierung sofort übernehmen, nach dem Level: nochmal |
+| Enter | Ton in der Kalibrierung sofort übernehmen, nächste Strophe, nach dem Lied: nochmal |
 | T | Zielton anhören |
 | Esc | Zurück zum Menü |
 

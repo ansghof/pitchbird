@@ -12,7 +12,8 @@ use crate::level::{LevelNote, Song};
 use crate::notation::{NoteArt, NoteValue, written_y};
 use crate::particles;
 use crate::preview::Preview;
-use crate::scoring;
+use crate::results::Summary;
+use crate::scoring::{self, Tally};
 use crate::settings::Settings;
 use crate::staff::{LINE_COUNT, LINE_SPACING, line_y, pitch_y};
 use crate::tuner::TunerTarget;
@@ -41,6 +42,7 @@ impl Plugin for GamePlugin {
                     update_hud,
                     offer_next_verse,
                     continue_with_enter,
+                    end_song,
                 )
                     .chain()
                     .run_if(in_state(AppState::Playing)),
@@ -81,15 +83,17 @@ const SINGING: Color = Color::srgb(0.85, 0.35, 0.02);
 /// The background, used for the inside of open note heads.
 const PAPER: Color = Color::srgb(0.96, 0.94, 0.88);
 
+/// How long the last note's sparks get before the results show, in seconds.
+const END_PAUSE: f32 = 1.5;
+
 /// What carries over from one verse of a song to the next.
 #[derive(Resource, Default)]
 struct Session {
     /// The verse being sung, counted from 0.
     verse: usize,
-    /// Points from the verses before this one.
-    score: u32,
     combo: u32,
-    best_combo: u32,
+    /// Points and marks from the verses before this one.
+    tally: Tally,
 }
 
 /// Progress through the current verse.
@@ -99,15 +103,16 @@ pub struct Progress {
     pub seconds: f32,
     /// Semitones between what is written and what the player sings.
     transpose: f32,
-    score: u32,
+    tally: Tally,
     /// Notes sung in tune in a row, up to now.
     combo: u32,
-    best_combo: u32,
     eaten: usize,
     resolved: usize,
     total: usize,
     /// Whether another verse follows.
     more_verses: bool,
+    /// Seconds since the last note of the song passed.
+    ended_for: f32,
 }
 
 impl Progress {
@@ -127,6 +132,8 @@ struct Note {
     reach: (f32, f32),
     /// How many semitones off the voice was, while in reach.
     errors: Vec<f32>,
+    /// When the voice first reached the note, in seconds after its beat.
+    onset: Option<f32>,
 }
 
 /// A syllable of the lyrics, lit up while its note is to be sung.
@@ -144,9 +151,6 @@ struct Popup {
 
 #[derive(Component)]
 struct ScoreText;
-
-#[derive(Component)]
-struct ResultText;
 
 /// Lowest and highest flight height.
 fn flight_span() -> (f32, f32) {
@@ -201,9 +205,8 @@ fn spawn_level(
     commands.insert_resource(Progress {
         transpose: transposition.semitones,
         total: song.notes.len(),
-        score: session.score,
+        tally: session.tally,
         combo: session.combo,
-        best_combo: session.best_combo,
         more_verses: session.verse + 1 < song.verse_count(),
         ..default()
     });
@@ -232,6 +235,7 @@ fn spawn_level(
                     y: pitch_y(f32::from(note.midi)),
                     reach,
                     errors: Vec::new(),
+                    onset: None,
                 },
                 // Off screen until the first update places it.
                 Transform::from_xyz(10_000.0, head_y, 5.0),
@@ -285,20 +289,6 @@ fn spawn_level(
             position_type: PositionType::Absolute,
             left: px(16),
             top: px(12),
-            ..default()
-        },
-    ));
-    commands.spawn((
-        DespawnOnExit(AppState::Playing),
-        ResultText,
-        Text::default(),
-        TextFont::from_font_size(40.0),
-        TextColor(INK),
-        TextLayout::justify(Justify::Center),
-        Node {
-            position_type: PositionType::Absolute,
-            width: percent(100),
-            top: percent(12),
             ..default()
         },
     ));
@@ -387,7 +377,12 @@ fn play_notes(
             && let Some(sung) = voice.midi
         {
             let wanted = f32::from(note.midi) + progress.transpose;
-            note.errors.push((sung - wanted).abs());
+            let error = (sung - wanted).abs();
+            note.errors.push(error);
+            if error <= scoring::MISS {
+                let delay = progress.seconds - note.time;
+                note.onset.get_or_insert(delay);
+            }
         }
         if x >= MOUTH_X - after {
             continue;
@@ -399,7 +394,9 @@ fn play_notes(
             Some(v) if v.in_tune => progress.combo + 1,
             _ => 0,
         };
-        progress.best_combo = progress.best_combo.max(progress.combo);
+        progress.tally.best_combo = progress.tally.best_combo.max(progress.combo);
+        let timing = note.onset.map_or(0.0, scoring::timing);
+        progress.tally.add(verdict.map(|v| (v, timing)));
 
         let Some(verdict) = verdict else {
             // A missed note keeps scrolling, but is no longer judged.
@@ -411,7 +408,7 @@ fn play_notes(
         };
         let multiplier = scoring::multiplier(progress.combo);
         let points = verdict.points * multiplier;
-        progress.score += points;
+        progress.tally.score += points;
         progress.eaten += 1;
         bird.chomp();
         if verdict.in_tune {
@@ -481,10 +478,9 @@ fn update_hud(
     session: Res<Session>,
     song: Res<Song>,
     mic: Res<MicStatus>,
-    mut score: Single<&mut Text, (With<ScoreText>, Without<ResultText>)>,
-    mut result: Single<&mut Text, (With<ResultText>, Without<ScoreText>)>,
+    mut score: Single<&mut Text, With<ScoreText>>,
 ) {
-    score.0 = format!("Punkte: {}", progress.score);
+    score.0 = format!("Punkte: {}", progress.tally.score);
     if song.verse_count() > 1 {
         let verse = session.verse + 1;
         score.0 += &format!("    Strophe {verse} von {}", song.verse_count());
@@ -499,15 +495,6 @@ fn update_hud(
     if let Some(error) = &mic.error {
         score.0 += &format!("\nKein Mikrofon: {error}");
     }
-    // Between verses, the question about the next one says it all.
-    result.0 = if progress.finished() && !progress.more_verses {
-        format!(
-            "Geschafft! {} von {} Noten, {} Punkte\nLängste Kombo: {}\nEnter: nochmal    Esc: Menü",
-            progress.eaten, progress.total, progress.score, progress.best_combo
-        )
-    } else {
-        String::new()
-    };
 }
 
 /// The buttons asking what to do after a verse.
@@ -533,7 +520,7 @@ fn offer_next_verse(
     let verse = session.verse + 1;
     let question = format!(
         "Strophe {verse} geschafft! {} von {} Noten, {} Punkte\nMöchtest du die nächste Strophe singen?",
-        progress.eaten, progress.total, progress.score
+        progress.eaten, progress.total, progress.tally.score
     );
     commands
         .spawn((
@@ -578,7 +565,7 @@ fn offer_next_verse(
                         .with_children(|row| {
                             for (label, choice) in [
                                 ("Nächste Strophe (Enter)", AfterVerse::NextVerse),
-                                ("Aufhören (Esc)", AfterVerse::Stop),
+                                ("Aufhören", AfterVerse::Stop),
                             ] {
                                 row.spawn((
                                     Button,
@@ -609,40 +596,71 @@ fn on_after_verse(
     activate: On<Activate>,
     choices: Query<&AfterVerse>,
     progress: Res<Progress>,
+    song: Res<Song>,
     mut session: ResMut<Session>,
+    mut summary: ResMut<Summary>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     match choices.get(activate.entity) {
         Ok(AfterVerse::NextVerse) => next_verse(&progress, &mut session, &mut next),
-        Ok(AfterVerse::Stop) => next.set(AppState::Menu),
+        Ok(AfterVerse::Stop) => {
+            show_results(&progress, &song, &mut session, &mut summary, &mut next);
+        }
         Err(_) => {}
     }
 }
 
+/// Ends the song after its last verse.
+fn end_song(
+    time: Res<Time>,
+    song: Res<Song>,
+    mut progress: ResMut<Progress>,
+    mut session: ResMut<Session>,
+    mut summary: ResMut<Summary>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if !progress.finished() || progress.more_verses {
+        return;
+    }
+    progress.ended_for += time.delta_secs();
+    if progress.ended_for >= END_PAUSE {
+        show_results(&progress, &song, &mut session, &mut summary, &mut next);
+    }
+}
+
+fn show_results(
+    progress: &Progress,
+    song: &Song,
+    session: &mut Session,
+    summary: &mut Summary,
+    next: &mut NextState<AppState>,
+) {
+    *summary = Summary {
+        title: song.title.clone(),
+        tally: progress.tally,
+    };
+    // Singing it again starts from the beginning.
+    *session = Session::default();
+    next.set(AppState::Results);
+}
+
 fn next_verse(progress: &Progress, session: &mut Session, next: &mut NextState<AppState>) {
     session.verse += 1;
-    session.score = progress.score;
     session.combo = progress.combo;
-    session.best_combo = progress.best_combo;
+    session.tally = progress.tally;
     // Re-entering the state rebuilds the level.
     next.set(AppState::Playing);
 }
 
-/// Enter goes on to the next verse, or after the last one starts over.
+/// Enter goes on to the next verse.
 fn continue_with_enter(
     keys: Res<ButtonInput<KeyCode>>,
     progress: Res<Progress>,
     mut session: ResMut<Session>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    if !(progress.finished() && keys.just_pressed(KeyCode::Enter)) {
-        return;
-    }
-    if progress.more_verses {
+    if progress.finished() && progress.more_verses && keys.just_pressed(KeyCode::Enter) {
         next_verse(&progress, &mut session, &mut next);
-    } else {
-        *session = Session::default();
-        next.set(AppState::Playing);
     }
 }
 
