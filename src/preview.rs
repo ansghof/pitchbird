@@ -32,7 +32,7 @@ impl Preview {
         self.requested || self.remaining > 0.0
     }
 
-    fn request(&mut self) {
+    pub fn request(&mut self) {
         if !self.active() {
             self.requested = true;
         }

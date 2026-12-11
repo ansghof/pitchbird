@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use crate::AppState;
 use crate::game::SCROLL_SPEED;
 use crate::preview::Preview;
+use crate::screen::WorldView;
 use crate::settings::Settings;
 
 pub struct BackgroundPlugin;
@@ -309,7 +310,7 @@ fn scroll(
     state: Res<State<AppState>>,
     preview: Res<Preview>,
     settings: Res<Settings>,
-    window: Single<&Window>,
+    view: Res<WorldView>,
     mut layers: Query<(&mut Layer, &mut Transform)>,
     mut sky: Single<&mut Transform, (With<Sky>, Without<Layer>)>,
     mut sun: Single<&mut Transform, (With<Sun>, Without<Layer>, Without<Sky>)>,
@@ -320,19 +321,21 @@ fn scroll(
         AppState::Playing => SCROLL_SPEED * settings.speed(),
         _ => IDLE_SPEED,
     };
-    let half = window.size() / 2.0;
+    let half = view.size / 2.0;
 
-    sky.scale = window.size().extend(1.0);
-    sun.translation.x = half.x - 130.0;
-    sun.translation.y = half.y - 100.0;
+    sky.scale = view.size.extend(1.0);
+    sky.translation.x = view.center.x;
+    sky.translation.y = view.center.y;
+    sun.translation.x = view.center.x + half.x - 130.0;
+    sun.translation.y = view.center.y + half.y - 100.0;
 
     for (mut layer, mut transform) in &mut layers {
         let step = (speed * layer.depth + layer.wind) * time.delta_secs();
         layer.offset = (layer.offset + step) % TILE;
         transform.translation.x = -layer.offset;
         transform.translation.y = match layer.anchor {
-            Anchor::Top => half.y,
-            Anchor::Bottom => -half.y,
+            Anchor::Top => view.center.y + half.y,
+            Anchor::Bottom => view.center.y - half.y,
         };
     }
 }

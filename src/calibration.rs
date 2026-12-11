@@ -97,7 +97,7 @@ fn start_calibration(mut commands: Commands) {
                 TextLayout::justify(Justify::Center),
             ));
             root.spawn((
-                Text::new("Ton ruhig halten, bis er übernommen wird. Esc: zurück zum Menü"),
+                Text::new("Ton ruhig halten, bis er übernommen wird."),
                 TextFont::from_font_size(20.0),
                 TextColor(Color::srgb(0.2, 0.22, 0.28)),
             ));

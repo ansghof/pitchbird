@@ -15,6 +15,7 @@ mod pitch;
 mod preview;
 mod results;
 mod scoring;
+mod screen;
 mod settings;
 mod songs;
 mod staff;
@@ -62,6 +63,7 @@ fn main() {
             metronome::MetronomePlugin,
             particles::ParticlePlugin,
             results::ResultsPlugin,
+            screen::ScreenPlugin,
             FontPlugin,
         ))
         .run();

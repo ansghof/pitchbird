@@ -2,12 +2,19 @@
 <html lang="de">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Pitchbird</title>
     <link data-trunk rel="rust" data-cargo-profile="wasm-release" data-wasm-opt="s" />
     <style>
-      html, body { margin: 0; height: 100%; background: #f5f0e1; overflow: hidden; }
-      canvas { display: block; width: 100%; height: 100%; outline: none; }
+      html, body {
+        margin: 0; height: 100%; background: #f5f0e1; overflow: hidden;
+        /* The game handles touches itself: no scrolling, zooming or selecting. */
+        touch-action: none; user-select: none; -webkit-user-select: none;
+        -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+      }
+      /* On phones, 100% is taller than the visible page while the address bar shows. */
+      body { height: 100dvh; }
+      canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
     </style>
   </head>
   <body>

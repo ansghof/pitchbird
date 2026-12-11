@@ -294,9 +294,7 @@ fn spawn_level(
     ));
     commands.spawn((
         DespawnOnExit(AppState::Playing),
-        Text::new(
-            "Sing den angezeigten Ton, um die Note zu fressen (oder Pfeil hoch/runter). T: Ton anhören. Esc: Menü",
-        ),
+        Text::new("Sing den angezeigten Ton, um die Note zu fressen."),
         TextFont::from_font_size(18.0),
         TextColor(INK),
         Node {

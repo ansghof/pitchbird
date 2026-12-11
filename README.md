@@ -23,6 +23,10 @@ Es zählt, wie genau du den Ton triffst: bis zu 100 Punkte pro Note, je weiter d
 
 Nach der letzten Strophe (oder wenn du nach einer Strophe aufhörst) kommt die Auswertung: erreichte und mögliche Punkte, Tongenauigkeit und Takt in Prozent und eine Bewertung mit einem bis fünf Sternen. Für den Takt zählt, ob du jeden Ton rechtzeitig triffst; die Sterne richten sich zu 70 % nach der Tonhöhe und zu 30 % nach dem Takt.
 
+## Handy
+
+Die Web-Version läuft auch auf dem Handy im Querformat: Die Ansicht passt sich der Bildschirmgröße an, und oben rechts gibt es Schaltflächen für „Menü“ und „Ton hören“, die sonst Esc und T erledigen. Das Mikrofon braucht auf dem Handy die Erlaubnis des Browsers.
+
 ## Einstellungen
 
 Im Menü unter „Einstellungen“:
