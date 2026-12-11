@@ -1,15 +1,18 @@
 //! Pitchbird: steer a bird with your singing voice and eat the notes on the staff.
 
+mod background;
 mod bird;
 mod calibration;
 mod game;
 mod level;
 mod menu;
+mod metronome;
 mod mic;
 mod midi;
 mod notation;
 mod pitch;
 mod preview;
+mod settings;
 mod songs;
 mod staff;
 mod tuner;
@@ -23,6 +26,7 @@ pub enum AppState {
     #[default]
     Menu,
     Calibration,
+    Settings,
     Playing,
 }
 
@@ -43,12 +47,15 @@ fn main() {
         .add_systems(Startup, spawn_camera)
         .add_plugins((
             voice::VoicePlugin,
+            background::BackgroundPlugin,
             menu::MenuPlugin,
             calibration::CalibrationPlugin,
             game::GamePlugin,
             bird::BirdPlugin,
             tuner::TunerPlugin,
             preview::PreviewPlugin,
+            settings::SettingsPlugin,
+            metronome::MetronomePlugin,
             FontPlugin,
         ))
         .run();

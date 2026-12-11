@@ -1,5 +1,5 @@
-//! Main menu: pick a song (or drop a MIDI file onto the window), or calibrate
-//! the voice range.
+//! Main menu: pick a song (or drop a MIDI file onto the window), calibrate the
+//! voice range, or change the settings.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -29,6 +29,7 @@ enum MenuAction {
     /// Play the built-in song with this index.
     Play(usize),
     Calibrate,
+    Settings,
 }
 
 /// The line below the buttons: how to load a file, or why that failed.
@@ -36,7 +37,7 @@ enum MenuAction {
 struct Hint;
 
 const INK: Color = Color::srgb(0.15, 0.15, 0.2);
-const GREY: Color = Color::srgb(0.4, 0.4, 0.45);
+const GREY: Color = Color::srgb(0.2, 0.22, 0.28);
 const BUTTON_IDLE: Color = Color::srgb(0.20, 0.33, 0.55);
 const BUTTON_HOVER: Color = Color::srgb(0.27, 0.43, 0.70);
 
@@ -50,14 +51,14 @@ fn spawn_menu(mut commands: Commands) {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
-                row_gap: px(20),
+                row_gap: px(16),
                 ..default()
             },
         ))
         .with_children(|root| {
             root.spawn((
                 Text::new("Pitchbird"),
-                TextFont::from_font_size(64.0),
+                TextFont::from_font_size(56.0),
                 TextColor(INK),
             ));
             // The songs in two columns.
@@ -66,7 +67,7 @@ fn spawn_menu(mut commands: Commands) {
                 flex_wrap: FlexWrap::Wrap,
                 justify_content: JustifyContent::Center,
                 column_gap: px(16),
-                row_gap: px(14),
+                row_gap: px(10),
                 ..default()
             })
             .with_children(|grid| {
@@ -79,7 +80,14 @@ fn spawn_menu(mut commands: Commands) {
                     button(grid, &label, MenuAction::Play(index));
                 }
             });
-            button(root, "Stimme kalibrieren", MenuAction::Calibrate);
+            root.spawn(Node {
+                column_gap: px(16),
+                ..default()
+            })
+            .with_children(|row| {
+                button(row, "Stimme kalibrieren", MenuAction::Calibrate);
+                button(row, "Einstellungen", MenuAction::Settings);
+            });
             // Browsers do not hand dropped files to the game.
             let hint = if cfg!(target_arch = "wasm32") {
                 ""
@@ -103,7 +111,7 @@ fn button(parent: &mut ChildSpawnerCommands, label: &str, action: MenuAction) {
             action,
             Node {
                 width: px(360),
-                height: px(56),
+                height: px(48),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 border_radius: BorderRadius::all(px(12)),
@@ -131,6 +139,7 @@ fn on_activate(
             next.set(AppState::Playing);
         }
         Ok(MenuAction::Calibrate) => next.set(AppState::Calibration),
+        Ok(MenuAction::Settings) => next.set(AppState::Settings),
         Err(_) => {}
     }
 }

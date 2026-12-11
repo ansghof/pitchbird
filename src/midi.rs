@@ -26,6 +26,39 @@ pub struct MelodyNote {
     pub beats: f32,
 }
 
+/// The tune of a file and its beat.
+#[derive(Debug)]
+pub struct Melody {
+    pub notes: Vec<MelodyNote>,
+    /// When each quarter note starts, in seconds after the first note (so the
+    /// ones before it are negative).
+    pub beats: Vec<f32>,
+    pub rests: Vec<Rest>,
+    /// The syllable sung on each note; empty where the file has none.
+    pub lyrics: Vec<String>,
+    /// Whether the file's key is written with flats.
+    pub flats: bool,
+}
+
+/// A silence in the melody: when it starts, in seconds after the first note,
+/// and which rest it is written as (its length in quarter notes).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rest {
+    pub seconds: f32,
+    pub beats: f32,
+}
+
+/// The rests there are, longest first: whole down to sixteenth.
+const REST_VALUES: [f32; 5] = [4.0, 2.0, 1.0, 0.5, 0.25];
+/// Silences shorter than this, in quarter notes, are just articulation.
+const SHORTEST_REST: f32 = 0.24;
+/// So are those shorter than this part of the note before: players release
+/// long notes a bit early.
+const RELEASE: f32 = 0.15;
+
+/// Without a limit, a broken file could ask for billions of beats.
+const MAX_BEATS: u64 = 20_000;
+
 /// A note as it stands in the file.
 struct RawNote {
     tick: u64,
@@ -48,12 +81,15 @@ impl Part {
     }
 }
 
-pub fn melody(bytes: &[u8]) -> Result<Vec<MelodyNote>, String> {
+pub fn melody(bytes: &[u8]) -> Result<Melody, String> {
     let file = Smf::parse(bytes).map_err(|e| format!("keine gültige MIDI-Datei ({e})"))?;
 
     let mut parts: BTreeMap<(usize, u8), Part> = BTreeMap::new();
     // Tempo changes as tick -> microseconds per quarter note.
     let mut tempos = BTreeMap::new();
+    // Karaoke files carry their words as tick -> syllable.
+    let mut words = BTreeMap::new();
+    let mut flats = false;
     for (index, track) in file.tracks.iter().enumerate() {
         let mut tick = 0u64;
         let mut named_melody = false;
@@ -62,6 +98,13 @@ pub fn melody(bytes: &[u8]) -> Result<Vec<MelodyNote>, String> {
             match event.kind {
                 TrackEventKind::Meta(MetaMessage::Tempo(tempo)) => {
                     tempos.insert(tick, tempo.as_int());
+                }
+                TrackEventKind::Meta(MetaMessage::Lyric(text)) => {
+                    words.insert(tick, String::from_utf8_lossy(text).trim().to_string());
+                }
+                // The number of sharps in the key; negative means flats.
+                TrackEventKind::Meta(MetaMessage::KeySignature(sharps, _)) => {
+                    flats = sharps < 0;
                 }
                 TrackEventKind::Meta(MetaMessage::TrackName(name)) => {
                     let name = String::from_utf8_lossy(name).to_lowercase();
@@ -101,6 +144,12 @@ pub fn melody(bytes: &[u8]) -> Result<Vec<MelodyNote>, String> {
 
     let part = pick_melody(parts.into_values().collect()).ok_or("die Datei enthält keine Noten")?;
     let timing = file.header.timing;
+    let last_tick = part.notes.iter().map(|n| n.tick).max().unwrap_or(0);
+    let silences = match timing {
+        Timing::Metrical(per_quarter) => silences(&part.notes, per_quarter.as_int().max(1)),
+        // Without beats there are no note values to write.
+        Timing::Timecode(..) => Vec::new(),
+    };
     let mut notes: Vec<(f64, u8, f32)> = part
         .notes
         .iter()
@@ -118,7 +167,96 @@ pub fn melody(bytes: &[u8]) -> Result<Vec<MelodyNote>, String> {
         .collect();
     // By time, and the highest note of a chord first.
     notes.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
-    Ok(singable(&notes))
+    let (notes_sung, start, slowdown) = singable(&notes);
+
+    // The beat follows the file's tempo changes, and slows down with the notes.
+    let beat_seconds = |beat: u64| match timing {
+        Timing::Metrical(per_quarter) => seconds_at(
+            beat * u64::from(per_quarter.as_int().max(1)),
+            timing,
+            &tempos,
+        ),
+        Timing::Timecode(..) => beat as f64 / 2.0,
+    };
+    let end = seconds_at(last_tick, timing, &tempos);
+    let mut beats = Vec::new();
+    for beat in 0..MAX_BEATS {
+        let at = beat_seconds(beat);
+        beats.push(((at - start) * slowdown) as f32);
+        // A few beats beyond the last note.
+        if at > end + 2.0 {
+            break;
+        }
+    }
+    // Each syllable goes to the note that starts with it.
+    let mut lyrics = vec![String::new(); notes_sung.len()];
+    for (tick, syllable) in words {
+        let at = ((seconds_at(tick, timing, &tempos) - start) * slowdown) as f32;
+        let nearest = notes_sung
+            .iter()
+            .position(|note| (note.seconds - at).abs() < 0.05);
+        if let Some(index) = nearest {
+            lyrics[index] += &syllable;
+        }
+    }
+    let rests = silences
+        .into_iter()
+        .map(|(tick, length)| Rest {
+            seconds: ((seconds_at(tick, timing, &tempos) - start) * slowdown) as f32,
+            beats: length,
+        })
+        .collect();
+    Ok(Melody {
+        notes: notes_sung,
+        beats,
+        rests,
+        lyrics,
+        flats,
+    })
+}
+
+/// Where no note of the part sounds, as `(tick, rest value)`. A long silence
+/// becomes several rests in a row.
+fn silences(notes: &[RawNote], per_quarter: u16) -> Vec<(u64, f32)> {
+    let per_quarter = f32::from(per_quarter);
+    let mut spans: Vec<(u64, u64)> = notes
+        .iter()
+        .map(|note| {
+            // A note without an end is taken to be a quarter.
+            let ticks = if note.ticks == 0 {
+                per_quarter as u64
+            } else {
+                note.ticks
+            };
+            (note.tick, note.tick + ticks)
+        })
+        .collect();
+    spans.sort_unstable();
+
+    let mut rests = Vec::new();
+    // The end of what has sounded so far, and the length of the note there.
+    let (mut end, mut last_length) = (u64::MAX, 0.0);
+    for (from, to) in spans {
+        if from > end {
+            let gap = (from - end) as f32 / per_quarter;
+            if gap >= SHORTEST_REST.max(RELEASE * last_length) {
+                let (mut tick, mut left) = (end, gap);
+                for value in REST_VALUES {
+                    // A little short still counts.
+                    while left >= value * 0.9 && rests.len() < MAX_BEATS as usize {
+                        rests.push((tick, value));
+                        tick += (value * per_quarter) as u64;
+                        left -= value;
+                    }
+                }
+            }
+        }
+        if end == u64::MAX || to > end {
+            end = to;
+            last_length = (to - from) as f32 / per_quarter;
+        }
+    }
+    rests
 }
 
 /// A part named like a melody wins. Otherwise it is the highest of the parts
@@ -154,8 +292,9 @@ fn seconds_at(tick: u64, timing: Timing, tempos: &BTreeMap<u64, u32>) -> f64 {
 }
 
 /// Reduces sorted `(seconds, pitch, beats)` notes to one note at a time, slowed down
-/// if the song is too fast to sing along.
-fn singable(notes: &[(f64, u8, f32)]) -> Vec<MelodyNote> {
+/// if the song is too fast to sing along. Also returns when the first note
+/// starts in the file and by how much the song was slowed down.
+fn singable(notes: &[(f64, u8, f32)]) -> (Vec<MelodyNote>, f64, f64) {
     let mut single: Vec<(f64, u8, f32)> = Vec::new();
     for &(time, key, beats) in notes {
         if single
@@ -166,7 +305,7 @@ fn singable(notes: &[(f64, u8, f32)]) -> Vec<MelodyNote> {
         }
     }
     let Some(&(start, ..)) = single.first() else {
-        return Vec::new();
+        return (Vec::new(), 0.0, 1.0);
     };
 
     let mut gaps: Vec<f64> = single.windows(2).map(|p| p[1].0 - p[0].0).collect();
@@ -190,7 +329,7 @@ fn singable(notes: &[(f64, u8, f32)]) -> Vec<MelodyNote> {
             });
         }
     }
-    result
+    (result, start, slowdown)
 }
 
 #[cfg(test)]
@@ -232,6 +371,29 @@ mod tests {
     }
 
     #[test]
+    fn beats_follow_the_tempo() {
+        let slow = TrackEventKind::Meta(MetaMessage::Tempo(1_000_000.into()));
+        // The first note comes one beat into the file.
+        let track = vec![note_on(480, 0, 60), event(0, slow), note_on(960, 0, 62)];
+        let beats = melody(&file(vec![track])).unwrap().beats;
+        assert_eq!(beats[..4], [-0.5, 0.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn reads_karaoke_lyrics() {
+        let word = |text: &'static [u8]| TrackEventKind::Meta(MetaMessage::Lyric(text));
+        let track = vec![
+            event(0, word(b"Hal-")),
+            note_on(0, 0, 60),
+            event(480, word(b"lo ")),
+            note_on(0, 0, 62),
+            note_on(480, 0, 64),
+        ];
+        let lyrics = melody(&file(vec![track])).unwrap().lyrics;
+        assert_eq!(lyrics, ["Hal-", "lo", ""]);
+    }
+
+    #[test]
     fn follows_tempo_changes() {
         let slow = TrackEventKind::Meta(MetaMessage::Tempo(1_000_000.into()));
         let bytes = file(vec![vec![
@@ -240,7 +402,12 @@ mod tests {
             event(0, slow),
             note_on(480, 0, 64), // one beat at 60 bpm: 1 s
         ]]);
-        let times: Vec<f32> = melody(&bytes).unwrap().iter().map(|n| n.seconds).collect();
+        let times: Vec<f32> = melody(&bytes)
+            .unwrap()
+            .notes
+            .iter()
+            .map(|n| n.seconds)
+            .collect();
         assert_eq!(times, [0.0, 0.5, 1.5]);
     }
 
@@ -249,7 +416,7 @@ mod tests {
         let bass = vec![note_on(0, 0, 36), note_on(480, 0, 38)];
         let tune = vec![note_on(0, 1, 72), note_on(480, 1, 74)];
         let drums = vec![note_on(0, DRUM_CHANNEL, 81), note_on(480, DRUM_CHANNEL, 81)];
-        let notes = melody(&file(vec![bass, tune, drums])).unwrap();
+        let notes = melody(&file(vec![bass, tune, drums])).unwrap().notes;
         assert_eq!(pitches(&notes), [72, 74]);
     }
 
@@ -258,7 +425,7 @@ mod tests {
         let name = TrackEventKind::Meta(MetaMessage::TrackName(b"Melody"));
         let high = vec![note_on(0, 0, 90)];
         let named = vec![event(0, name), note_on(0, 1, 60)];
-        let notes = melody(&file(vec![high, named])).unwrap();
+        let notes = melody(&file(vec![high, named])).unwrap().notes;
         assert_eq!(pitches(&notes), [60]);
     }
 
@@ -270,14 +437,17 @@ mod tests {
             note_on(0, 0, 64),
             note_on(480, 0, 65),
         ];
-        assert_eq!(pitches(&melody(&file(vec![chord])).unwrap()), [67, 65]);
+        assert_eq!(
+            pitches(&melody(&file(vec![chord])).unwrap().notes),
+            [67, 65]
+        );
     }
 
     #[test]
     fn slows_down_fast_songs() {
         // Sixteenth notes at 120 bpm are 0.125 s apart.
         let fast = (0..8).map(|i| note_on(120, 0, 60 + i)).collect();
-        let notes = melody(&file(vec![fast])).unwrap();
+        let notes = melody(&file(vec![fast])).unwrap().notes;
         assert_eq!(notes.len(), 8);
         assert!((notes[1].seconds - COMFORTABLE_GAP as f32).abs() < 0.001);
     }
@@ -302,9 +472,29 @@ mod tests {
             note_on(0, 0, 62),
             off(240, 62),
         ];
-        let notes = melody(&file(vec![track])).unwrap();
+        let notes = melody(&file(vec![track])).unwrap().notes;
         let beats: Vec<f32> = notes.iter().map(|n| n.beats).collect();
         assert_eq!(beats, [2.0, 0.5]);
+    }
+
+    #[test]
+    fn silences_become_rests() {
+        let note = |tick, ticks| RawNote {
+            tick,
+            key: 60,
+            ticks,
+        };
+        let q = u64::from(TICKS);
+        let notes = [
+            note(0, q),
+            note(2 * q, q),          // after a quarter rest
+            note(3 * q, q * 9 / 10), // released early: no rest
+            note(4 * q, q / 2),
+            note(11 * q + q / 2, q), // after seven beats
+        ];
+        let values: Vec<f32> = silences(&notes, TICKS).iter().map(|r| r.1).collect();
+        assert_eq!(values, [1.0, 4.0, 2.0, 1.0]);
+        assert_eq!(silences(&notes, TICKS)[0].0, q);
     }
 
     #[test]
@@ -315,7 +505,9 @@ mod tests {
 
     #[test]
     fn reads_the_example_song() {
-        let notes = melody(include_bytes!("../songs/bruder-jakob.mid")).unwrap();
+        let notes = melody(include_bytes!("../songs/bruder-jakob.mid"))
+            .unwrap()
+            .notes;
         assert_eq!(notes.len(), 32);
         assert_eq!(pitches(&notes[..4]), [60, 62, 64, 60]);
     }

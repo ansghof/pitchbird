@@ -1,5 +1,5 @@
-//! Drawing a note: head, stem, flags, dot, accidental and ledger lines,
-//! according to its pitch and length.
+//! Drawing notes (head, stem, flags, dot, accidental and ledger lines,
+//! according to pitch and length) and rests.
 
 use bevy::prelude::*;
 
@@ -45,7 +45,17 @@ impl NoteValue {
     }
 }
 
-fn is_sharp(midi: u8) -> bool {
+/// Where a note is written: a black key sits at the note below it with a
+/// sharp, or at the note above it with a flat.
+pub fn written_y(midi: u8, flats: bool) -> f32 {
+    if flats && is_black_key(midi) {
+        note_y(midi + 1)
+    } else {
+        note_y(midi)
+    }
+}
+
+fn is_black_key(midi: u8) -> bool {
     matches!(midi % 12, 1 | 3 | 6 | 8 | 10)
 }
 
@@ -87,9 +97,62 @@ impl NoteArt {
         }
     }
 
-    /// Adds the parts of a note as children; the parent sits at `note_y(midi)`.
-    pub fn draw(&self, parent: &mut ChildSpawnerCommands, midi: u8, value: NoteValue) {
-        let y = note_y(midi);
+    /// Adds the parts of a rest as children; the parent sits on the middle
+    /// line.
+    pub fn draw_rest(&self, parent: &mut ChildSpawnerCommands, beats: f32) {
+        if beats >= 4.0 {
+            // A block hanging from the second line from the top.
+            let line = LINE_SPACING;
+            self.stroke(parent, (-14.0, line - 8.0), (14.0, line - 8.0), 16.0);
+        } else if beats >= 2.0 {
+            // A block sitting on the middle line.
+            self.stroke(parent, (-14.0, 8.0), (14.0, 8.0), 16.0);
+        } else if beats >= 1.0 {
+            // The zigzag of a quarter rest.
+            self.stroke(parent, (-6.0, 36.0), (8.0, 18.0), 5.0);
+            self.stroke(parent, (8.0, 18.0), (-6.0, 2.0), 9.0);
+            self.stroke(parent, (-6.0, 2.0), (8.0, -16.0), 5.0);
+            self.stroke(parent, (8.0, -16.0), (-5.0, -18.0), 6.0);
+            self.stroke(parent, (-5.0, -18.0), (3.0, -32.0), 4.0);
+        } else {
+            // A slanted stem with one hook for an eighth, two for a sixteenth.
+            let hooks: &[f32] = if beats >= 0.5 { &[18.0] } else { &[18.0, -2.0] };
+            self.stroke(parent, (10.0, 22.0), (-4.0, -30.0), 3.5);
+            for &y in hooks {
+                // Where the stem is at the height of the hook.
+                let stem = 10.0 - (22.0 - y) * 14.0 / 52.0;
+                self.stroke(parent, (stem, y + 2.0), (stem - 16.0, y - 1.0), 3.5);
+                parent.spawn((
+                    Mesh2d(self.head.clone()),
+                    MeshMaterial2d(self.ink.clone()),
+                    Transform::from_xyz(stem - 16.0, y + 1.0, 0.0)
+                        .with_scale(Vec3::new(0.42, 0.55, 1.0)),
+                ));
+            }
+        }
+    }
+
+    /// A straight line from one point to another.
+    fn stroke(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        from: (f32, f32),
+        to: (f32, f32),
+        width: f32,
+    ) {
+        let (from, to) = (Vec2::from(from), Vec2::from(to));
+        let along = to - from;
+        parent.spawn((
+            Sprite::from_color(self.color, Vec2::new(along.length() + 1.0, width)),
+            Transform::from_translation(((from + to) / 2.0).extend(0.0))
+                .with_rotation(Quat::from_rotation_z(along.to_angle())),
+        ));
+    }
+
+    /// Adds the parts of a note as children; the parent sits at
+    /// `written_y(midi, flats)`.
+    pub fn draw(&self, parent: &mut ChildSpawnerCommands, midi: u8, value: NoteValue, flats: bool) {
+        let y = written_y(midi, flats);
         let tilt = Quat::from_rotation_z(0.35);
         parent.spawn((
             Mesh2d(self.head.clone()),
@@ -130,7 +193,13 @@ impl NoteArt {
                 Transform::from_xyz(23.0, 6.0, 0.0),
             ));
         }
-        if is_sharp(midi) {
+        if is_black_key(midi) && flats {
+            self.stroke(parent, (-30.0, 26.0), (-30.0, -8.0), 2.5);
+            // The belly of the ♭.
+            self.stroke(parent, (-30.0, 4.0), (-24.0, 7.0), 3.0);
+            self.stroke(parent, (-24.0, 7.0), (-21.0, 3.0), 3.5);
+            self.stroke(parent, (-21.0, 3.0), (-30.0, -8.0), 3.0);
+        } else if is_black_key(midi) {
             for x in [-31.0, -24.0] {
                 parent.spawn((bar(2.0, 28.0), Transform::from_xyz(x, 0.0, 0.0)));
             }
@@ -161,6 +230,13 @@ mod tests {
         assert!(NoteValue::from_beats(1.9).hollow);
         assert!(NoteValue::from_beats(1.5).dotted);
         assert!(!NoteValue::from_beats(4.0).stem);
+    }
+
+    #[test]
+    fn black_keys_move_up_when_written_as_flats() {
+        assert_eq!(written_y(70, false), note_y(69)); // A sharp on the A line
+        assert_eq!(written_y(70, true), note_y(71)); // B flat on the B line
+        assert_eq!(written_y(69, true), note_y(69));
     }
 
     #[test]
