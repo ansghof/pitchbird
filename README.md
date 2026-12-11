@@ -7,21 +7,32 @@ Ein Spiel in Rust mit [Bevy](https://bevyengine.org): Ein Vogel fliegt von links
 - [x] Schritt 1: Grundgerüst mit Menü, Kalibrierung und Spielbildschirm, CI für Windows, macOS und Web
 - [x] Schritt 2: Mikrofon und Tonhöhenerkennung, echte Kalibrierung
 - [x] Schritt 3: Lieder aus MIDI-Dateien, Noten fressen, Punkte
-- [ ] Schritt 4: Optionen, Grafik und Sound, Android (die Levelauswahl gibt es schon)
+- [ ] Schritt 4: Optionen, Grafik und Sound, Android (die Levelauswahl und der Landschaftshintergrund mit Parallax-Scrolling sind schon da)
 
 Das Spiel nutzt das Standardmikrofon des Systems (im Browser fragt es nach der Erlaubnis). In der Kalibrierung singst du erst deinen tiefsten, dann deinen höchsten Ton und hältst ihn jeweils kurz. Ohne Mikrofon kannst du die Stimme mit der Tastatur simulieren.
 
 ## Spielen
 
-Triff die Töne, damit der Vogel die Noten frisst. Das Stimmgerät unten zeigt den nächsten Zielton, deinen Ton und wie viele Halbtöne dazwischen liegen. Das Lied wird dabei in deine kalibrierte Stimmlage verschoben: Der Zielton im Stimmgerät kann deshalb anders heißen als die Note auf den Linien.
+Triff die Töne, damit der Vogel die Noten frisst. Das Stimmgerät unten zeigt den nächsten Zielton, deinen Ton und wie viele Halbtöne dazwischen liegen. Du singst die Töne, die auf den Linien stehen. Passend zu deiner kalibrierten Stimmlage wird das Lied um ganze Oktaven verschoben: Ein C bleibt ein C, nur höher oder tiefer. Passt das Lied so nicht in deine Stimme, wird es um einzelne Halbtöne verschoben, und eine Meldung oben im Bild sagt dir das.
 
 Vor dem Start spielt das Spiel den ersten Ton vor, mit T hörst du jederzeit den nächsten. Währenddessen pausiert das Level und das Mikrofon wird ignoriert, damit der Vogel nicht auf die Lautsprecher reagiert.
 
+## Einstellungen
+
+Im Menü unter „Einstellungen“:
+
+- **Tempo:** 50 % bis 150 %. Die Noten kommen langsamer oder schneller, die Tonhöhen bleiben gleich.
+- **Metronom:** blendet im Spiel links oben eine Kugel ein, die im Takt hin- und herspringt und bei jedem Schlag aufleuchtet.
+
+Die Einstellungen gelten, bis du das Spiel beendest.
+
 ## Lieder
 
-Im Menü stehen sechs traditionelle Lieder, von „Alle meine Entchen“ bis zum schnellen „Yankee Doodle“.
+Unter den Noten läuft der Text mit wie beim Karaoke; die Silbe, die dran ist, leuchtet orange. Viele Lieder haben drei Strophen: Nach jeder fragt das Spiel, ob du die nächste singen oder aufhören möchtest, und die Punkte zählen weiter. Bei MIDI-Dateien erscheint Text, wenn die Datei ihn enthält.
 
-Eigene Lieder: Zieh eine MIDI-Datei ins Fenster (nur Desktop), zum Ausprobieren liegt [songs/bruder-jakob.mid](songs/bruder-jakob.mid) bei. Das Spiel nimmt daraus eine einstimmige Melodie: die Spur, die nach Melodie oder Gesang benannt ist, sonst die höchste ohne Schlagzeug, und von Akkorden den obersten Ton. Sehr schnelle Lieder werden verlangsamt.
+Im Menü stehen neun traditionelle Lieder, darunter „Alle meine Entchen“, „Yankee Doodle“ und die Weihnachtslieder „O Tannenbaum“, „Stille Nacht“ und „Fröhliche Weihnacht überall“. Die Texte sind deutsch, bei „Jingle Bells“ und „Yankee Doodle“ englisch.
+
+Eigene Lieder: Zieh eine MIDI-Datei ins Fenster (nur Desktop), zum Ausprobieren liegt [songs/bruder-jakob.mid](songs/bruder-jakob.mid) bei. Das Spiel nimmt daraus eine einstimmige Melodie: die Spur, die nach Melodie oder Gesang benannt ist, sonst die höchste ohne Schlagzeug, und von Akkorden den obersten Ton. Sehr schnelle Lieder werden verlangsamt. Pausen in der Melodie erscheinen als Pausenzeichen.
 
 ## Starten
 
@@ -40,6 +51,8 @@ trunk serve
 ```
 
 Dann http://localhost:8080 öffnen.
+
+Jeder Stand auf `main` wird nach erfolgreicher CI auf GitHub Pages veröffentlicht: <https://ansghof.github.io/pitchbird/>. Dafür muss im Repository einmalig unter Settings → Pages als Quelle „GitHub Actions“ gewählt sein.
 
 ## Steuerung
 

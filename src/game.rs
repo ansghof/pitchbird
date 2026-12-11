@@ -4,13 +4,15 @@
 //! The bird stays at a fixed horizontal position while the song scrolls past.
 
 use bevy::prelude::*;
+use bevy::ui_widgets::{Activate, Button};
 
 use crate::AppState;
 use crate::bird::{self, Bird};
 use crate::level::Song;
-use crate::notation::{NoteArt, NoteValue};
+use crate::notation::{NoteArt, NoteValue, written_y};
 use crate::preview::Preview;
-use crate::staff::{LINE_COUNT, LINE_SPACING, line_y, note_y, pitch_y};
+use crate::settings::Settings;
+use crate::staff::{LINE_COUNT, LINE_SPACING, line_y, pitch_y};
 use crate::tuner::TunerTarget;
 use crate::voice::{MicStatus, VoicePitch, VoiceRange};
 
@@ -18,18 +20,25 @@ pub struct GamePlugin;
 
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Playing), spawn_level)
+        app.init_resource::<Session>()
+            // Coming from the menu, a song starts with its first verse.
+            .add_systems(OnEnter(AppState::Menu), |mut session: ResMut<Session>| {
+                *session = Session::default();
+            })
+            .add_systems(OnEnter(AppState::Playing), spawn_level)
             .add_systems(
                 Update,
                 (
                     // The level pauses while the preview tone plays.
-                    (fly_bird, play_notes)
+                    (fly_bird, play_notes, scroll_passing)
                         .chain()
                         .run_if(|preview: Res<Preview>| !preview.active()),
                     aim_tuner,
+                    highlight_lyrics,
                     float_popups,
                     update_hud,
-                    restart,
+                    offer_next_verse,
+                    continue_with_enter,
                 )
                     .chain()
                     .run_if(in_state(AppState::Playing)),
@@ -48,25 +57,46 @@ const FOLLOW_RATE: f32 = 10.0;
 /// Sink speed while the player is silent, in world units per second.
 const SINK_SPEED: f32 = 120.0;
 /// How fast the notes approach, in world units per second.
-const SCROLL_SPEED: f32 = 180.0;
+pub const SCROLL_SPEED: f32 = 180.0;
+/// Height of the sheet behind the staff; covers everywhere the bird can fly.
+const SHEET_HEIGHT: f32 = 430.0;
+/// The sheet reaches a little further down, to hold the lyrics.
+const SHEET_Y: f32 = -15.0;
 /// A note can be caught from this far in front of the mouth.
 const CATCH_WIDTH: f32 = 40.0;
 
+/// Height of the lyrics: below the bird, even when it is at its lowest.
+const LYRICS_Y: f32 = -210.0;
+
 const INK: Color = Color::srgb(0.15, 0.15, 0.2);
+const BUTTON: Color = Color::srgb(0.20, 0.33, 0.55);
+/// The syllable to sing now.
+const SINGING: Color = Color::srgb(0.85, 0.35, 0.02);
 /// The background, used for the inside of open note heads.
 const PAPER: Color = Color::srgb(0.96, 0.94, 0.88);
-const GREY: Color = Color::srgb(0.4, 0.4, 0.45);
 
-/// Progress through the current level.
+/// What carries over from one verse of a song to the next.
 #[derive(Resource, Default)]
-struct Progress {
-    seconds: f32,
+struct Session {
+    /// The verse being sung, counted from 0.
+    verse: usize,
+    /// Points from the verses before this one.
+    score: u32,
+}
+
+/// Progress through the current verse.
+#[derive(Resource, Default)]
+pub struct Progress {
+    /// Time in the song, which passes faster or slower with the tempo setting.
+    pub seconds: f32,
     /// Semitones between what is written and what the player sings.
     transpose: f32,
     score: u32,
     eaten: usize,
     resolved: usize,
     total: usize,
+    /// Whether another verse follows.
+    more_verses: bool,
 }
 
 impl Progress {
@@ -84,6 +114,13 @@ struct Note {
     y: f32,
     /// Closest the bird has been while the note was in reach.
     best_miss: f32,
+}
+
+/// A syllable of the lyrics, lit up while its note is to be sung.
+#[derive(Component)]
+struct Syllable {
+    from: f32,
+    until: f32,
 }
 
 /// A short rating that floats up where a note was.
@@ -129,8 +166,16 @@ fn spawn_level(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     range: Res<VoiceRange>,
+    session: Res<Session>,
     song: Res<Song>,
 ) {
+    // A sheet of paper behind the staff, so the notes stand out from the
+    // landscape.
+    commands.spawn((
+        DespawnOnExit(AppState::Playing),
+        Sprite::from_color(PAPER.with_alpha(0.86), Vec2::new(8000.0, SHEET_HEIGHT)),
+        Transform::from_xyz(0.0, SHEET_Y, -5.0),
+    ));
     for line in 0..LINE_COUNT {
         commands.spawn((
             DespawnOnExit(AppState::Playing),
@@ -146,15 +191,22 @@ fn spawn_level(
         Vec2::new(BIRD_X, line_y(0)),
     );
 
+    let transposition = song.transpose(&range);
+    if let Some(notice) = transposition.notice() {
+        spawn_notice(&mut commands, notice);
+    }
+
     commands.insert_resource(Progress {
-        transpose: song.transpose(&range),
+        transpose: transposition.semitones,
         total: song.notes.len(),
+        score: session.score,
+        more_verses: session.verse + 1 < song.verse_count(),
         ..default()
     });
 
     let art = NoteArt::new(&mut meshes, &mut materials, INK, PAPER);
     for note in &song.notes {
-        let head_y = note_y(note.midi);
+        let head_y = written_y(note.midi, song.flats);
         commands
             .spawn((
                 DespawnOnExit(AppState::Playing),
@@ -171,8 +223,41 @@ fn spawn_level(
                 Visibility::default(),
             ))
             .with_children(|parent| {
-                art.draw(parent, note.midi, NoteValue::from_beats(note.beats));
+                let value = NoteValue::from_beats(note.beats);
+                art.draw(parent, note.midi, value, song.flats);
             });
+    }
+
+    for rest in &song.rests {
+        commands
+            .spawn((
+                DespawnOnExit(AppState::Playing),
+                Passing { time: rest.time },
+                Transform::from_xyz(10_000.0, line_y(LINE_COUNT / 2), 5.0),
+                Visibility::default(),
+            ))
+            .with_children(|parent| art.draw_rest(parent, rest.beats));
+    }
+
+    if let Some(words) = song.verses.get(session.verse) {
+        for (index, (note, word)) in song.notes.iter().zip(words).enumerate() {
+            // A syllable stays lit until the next one starts.
+            let until = (song.notes.iter().zip(words).skip(index + 1))
+                .find(|(_, word)| !word.is_empty())
+                .map_or(note.time + 2.0, |(next, _)| next.time);
+            commands.spawn((
+                DespawnOnExit(AppState::Playing),
+                Syllable {
+                    from: note.time,
+                    until,
+                },
+                Passing { time: note.time },
+                Text2d::new(word.clone()),
+                TextFont::from_font_size(20.0),
+                TextColor(INK),
+                Transform::from_xyz(10_000.0, LYRICS_Y, 6.0),
+            ));
+        }
     }
 
     commands.spawn((
@@ -208,14 +293,44 @@ fn spawn_level(
             "Sing den angezeigten Ton, um die Note zu fressen (oder Pfeil hoch/runter). T: Ton anhören. Esc: Menü",
         ),
         TextFont::from_font_size(18.0),
-        TextColor(GREY),
+        TextColor(INK),
         Node {
             position_type: PositionType::Absolute,
             left: px(16),
             bottom: px(12),
+            padding: UiRect::axes(px(10), px(4)),
+            border_radius: BorderRadius::all(px(8)),
             ..default()
         },
+        BackgroundColor(PAPER.with_alpha(0.86)),
     ));
+}
+
+/// A message at the top of the screen, centred.
+fn spawn_notice(commands: &mut Commands, notice: String) {
+    commands
+        .spawn((
+            DespawnOnExit(AppState::Playing),
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                top: px(12),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+        ))
+        .with_child((
+            Text::new(notice),
+            TextFont::from_font_size(20.0),
+            TextColor(INK),
+            TextLayout::justify(Justify::Center),
+            Node {
+                padding: UiRect::axes(px(14), px(6)),
+                border_radius: BorderRadius::all(px(10)),
+                ..default()
+            },
+            BackgroundColor(PAPER.with_alpha(0.92)),
+        ));
 }
 
 fn fly_bird(
@@ -240,12 +355,13 @@ fn fly_bird(
 fn play_notes(
     mut commands: Commands,
     time: Res<Time>,
+    settings: Res<Settings>,
     voice: Res<VoicePitch>,
     mut progress: ResMut<Progress>,
     bird: Single<(&mut Bird, &Transform), Without<Note>>,
     mut notes: Query<(Entity, &mut Note, &mut Transform)>,
 ) {
-    progress.seconds += time.delta_secs();
+    progress.seconds += time.delta_secs() * settings.speed();
     let (mut bird, bird_transform) = bird.into_inner();
 
     for (entity, mut note, mut transform) in &mut notes {
@@ -288,7 +404,19 @@ fn play_notes(
             commands
                 .entity(entity)
                 .remove::<Note>()
-                .insert(Missed { time: note.time });
+                .insert(Passing { time: note.time });
+        }
+    }
+}
+
+fn highlight_lyrics(progress: Res<Progress>, mut syllables: Query<(&Syllable, &mut TextColor)>) {
+    // A moment early, as the eye needs to get there.
+    let now = progress.seconds + 0.05;
+    for (syllable, mut color) in &mut syllables {
+        let lit = (syllable.from..syllable.until).contains(&now);
+        let wanted = if lit { SINGING } else { INK };
+        if color.0 != wanted {
+            color.0 = wanted;
         }
     }
 }
@@ -301,18 +429,22 @@ fn aim_tuner(progress: Res<Progress>, notes: Query<&Note>, mut target: ResMut<Tu
         .map(|note| f32::from(note.midi) + progress.transpose);
 }
 
-/// A note the bird did not catch, on its way off the screen.
+/// Something that just scrolls by: a rest, or a note the bird did not catch.
 #[derive(Component)]
-struct Missed {
+struct Passing {
     time: f32,
+}
+
+fn scroll_passing(progress: Res<Progress>, mut passing: Query<(&Passing, &mut Transform)>) {
+    for (item, mut transform) in &mut passing {
+        transform.translation.x = MOUTH_X + (item.time - progress.seconds) * SCROLL_SPEED;
+    }
 }
 
 fn float_popups(
     mut commands: Commands,
     time: Res<Time>,
-    progress: Res<Progress>,
     mut popups: Query<(Entity, &mut Popup, &mut Transform, &mut TextColor)>,
-    mut missed: Query<(&Missed, &mut Transform), Without<Popup>>,
 ) {
     for (entity, mut popup, mut transform, mut color) in &mut popups {
         popup.age += time.delta_secs();
@@ -322,22 +454,26 @@ fn float_popups(
             commands.entity(entity).despawn();
         }
     }
-    for (note, mut transform) in &mut missed {
-        transform.translation.x = MOUTH_X + (note.time - progress.seconds) * SCROLL_SPEED;
-    }
 }
 
 fn update_hud(
     progress: Res<Progress>,
+    session: Res<Session>,
+    song: Res<Song>,
     mic: Res<MicStatus>,
     mut score: Single<&mut Text, (With<ScoreText>, Without<ResultText>)>,
     mut result: Single<&mut Text, (With<ResultText>, Without<ScoreText>)>,
 ) {
     score.0 = format!("Punkte: {}", progress.score);
+    if song.verse_count() > 1 {
+        let verse = session.verse + 1;
+        score.0 += &format!("    Strophe {verse} von {}", song.verse_count());
+    }
     if let Some(error) = &mic.error {
         score.0 += &format!("\nKein Mikrofon: {error}");
     }
-    result.0 = if progress.finished() {
+    // Between verses, the question about the next one says it all.
+    result.0 = if progress.finished() && !progress.more_verses {
         format!(
             "Geschafft! {} von {} Noten, {} Punkte\nEnter: nochmal    Esc: Menü",
             progress.eaten, progress.total, progress.score
@@ -347,13 +483,136 @@ fn update_hud(
     };
 }
 
-fn restart(
-    keys: Res<ButtonInput<KeyCode>>,
+/// The buttons asking what to do after a verse.
+#[derive(Component, Clone, Copy)]
+enum AfterVerse {
+    NextVerse,
+    Stop,
+}
+
+/// Marks the question, so that it is only asked once.
+#[derive(Component)]
+struct NextVersePrompt;
+
+fn offer_next_verse(
+    mut commands: Commands,
     progress: Res<Progress>,
+    session: Res<Session>,
+    prompts: Query<(), With<NextVersePrompt>>,
+) {
+    if !(progress.finished() && progress.more_verses && prompts.is_empty()) {
+        return;
+    }
+    let verse = session.verse + 1;
+    let question = format!(
+        "Strophe {verse} geschafft! {} von {} Noten, {} Punkte\nMöchtest du die nächste Strophe singen?",
+        progress.eaten, progress.total, progress.score
+    );
+    commands
+        .spawn((
+            DespawnOnExit(AppState::Playing),
+            NextVersePrompt,
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            GlobalZIndex(10),
+        ))
+        .with_children(|screen| {
+            screen
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: px(20),
+                        padding: UiRect::all(px(28)),
+                        border_radius: BorderRadius::all(px(18)),
+                        ..default()
+                    },
+                    BackgroundColor(PAPER),
+                    BoxShadow::new(Color::BLACK.with_alpha(0.3), px(0), px(6), px(0), px(20)),
+                ))
+                .with_children(|panel| {
+                    panel.spawn((
+                        Text::new(question),
+                        TextFont::from_font_size(28.0),
+                        TextColor(INK),
+                        TextLayout::justify(Justify::Center),
+                    ));
+                    panel
+                        .spawn(Node {
+                            column_gap: px(16),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            for (label, choice) in [
+                                ("Nächste Strophe (Enter)", AfterVerse::NextVerse),
+                                ("Aufhören (Esc)", AfterVerse::Stop),
+                            ] {
+                                row.spawn((
+                                    Button,
+                                    choice,
+                                    Node {
+                                        width: px(280),
+                                        height: px(56),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        border_radius: BorderRadius::all(px(12)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(BUTTON),
+                                ))
+                                .with_child((
+                                    Text::new(label),
+                                    TextFont::from_font_size(21.0),
+                                    TextColor(Color::WHITE),
+                                ))
+                                .observe(on_after_verse);
+                            }
+                        });
+                });
+        });
+}
+
+fn on_after_verse(
+    activate: On<Activate>,
+    choices: Query<&AfterVerse>,
+    progress: Res<Progress>,
+    mut session: ResMut<Session>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    if progress.finished() && keys.just_pressed(KeyCode::Enter) {
-        // Re-entering the state rebuilds the level.
+    match choices.get(activate.entity) {
+        Ok(AfterVerse::NextVerse) => next_verse(&progress, &mut session, &mut next),
+        Ok(AfterVerse::Stop) => next.set(AppState::Menu),
+        Err(_) => {}
+    }
+}
+
+fn next_verse(progress: &Progress, session: &mut Session, next: &mut NextState<AppState>) {
+    session.verse += 1;
+    session.score = progress.score;
+    // Re-entering the state rebuilds the level.
+    next.set(AppState::Playing);
+}
+
+/// Enter goes on to the next verse, or after the last one starts over.
+fn continue_with_enter(
+    keys: Res<ButtonInput<KeyCode>>,
+    progress: Res<Progress>,
+    mut session: ResMut<Session>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if !(progress.finished() && keys.just_pressed(KeyCode::Enter)) {
+        return;
+    }
+    if progress.more_verses {
+        next_verse(&progress, &mut session, &mut next);
+    } else {
+        *session = Session::default();
         next.set(AppState::Playing);
     }
 }
@@ -361,6 +620,7 @@ fn restart(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::staff::note_y;
 
     #[test]
     fn singing_a_transposed_note_puts_the_bird_on_it() {

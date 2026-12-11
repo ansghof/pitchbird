@@ -99,7 +99,7 @@ fn start_calibration(mut commands: Commands) {
             root.spawn((
                 Text::new("Ton ruhig halten, bis er übernommen wird. Esc: zurück zum Menü"),
                 TextFont::from_font_size(20.0),
-                TextColor(Color::srgb(0.4, 0.4, 0.45)),
+                TextColor(Color::srgb(0.2, 0.22, 0.28)),
             ));
         });
 }
@@ -167,17 +167,26 @@ fn update_prompt(
 
 /// German note name with octave, e.g. "A4" or "Cis5", for a fractional MIDI pitch.
 pub fn note_name(midi: f32) -> String {
-    const NAMES: [&str; 12] = [
+    spelled_note_name(midi, false)
+}
+
+/// Like [`note_name`], naming black keys as flats ("Des", "B") if asked to.
+pub fn spelled_note_name(midi: f32, flats: bool) -> String {
+    const SHARPS: [&str; 12] = [
         "C", "Cis", "D", "Dis", "E", "F", "Fis", "G", "Gis", "A", "Ais", "H",
     ];
+    const FLATS: [&str; 12] = [
+        "C", "Des", "D", "Es", "E", "F", "Ges", "G", "As", "A", "B", "H",
+    ];
+    let names = if flats { FLATS } else { SHARPS };
     let rounded = midi.round() as i32;
     let octave = rounded.div_euclid(12) - 1;
-    format!("{}{octave}", NAMES[rounded.rem_euclid(12) as usize])
+    format!("{}{octave}", names[rounded.rem_euclid(12) as usize])
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{HOLD_SECONDS, Hold, note_name};
+    use super::{HOLD_SECONDS, Hold, note_name, spelled_note_name};
 
     #[test]
     fn a_steady_note_is_accepted_after_the_hold_time() {
@@ -200,6 +209,8 @@ mod tests {
         assert_eq!(note_name(69.0), "A4");
         assert_eq!(note_name(60.2), "C4");
         assert_eq!(note_name(70.0), "Ais4");
+        assert_eq!(spelled_note_name(70.0, true), "B4");
+        assert_eq!(spelled_note_name(63.0, true), "Es4");
         assert_eq!(note_name(71.0), "H4");
     }
 }

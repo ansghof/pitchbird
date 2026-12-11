@@ -4,7 +4,8 @@
 use bevy::prelude::*;
 
 use crate::AppState;
-use crate::calibration::note_name;
+use crate::calibration::spelled_note_name;
+use crate::level::Song;
 use crate::preview::Preview;
 use crate::voice::VoicePitch;
 
@@ -33,6 +34,7 @@ const INK: Color = Color::srgb(0.15, 0.15, 0.2);
 const GOOD: Color = Color::srgb(0.15, 0.6, 0.25);
 const NEAR: Color = Color::srgb(0.9, 0.6, 0.05);
 const FAR: Color = Color::srgb(0.8, 0.2, 0.15);
+const PANEL: Color = Color::srgba(0.96, 0.94, 0.88, 0.9);
 
 #[derive(Component)]
 struct Readout;
@@ -47,56 +49,71 @@ fn spawn_tuner(mut commands: Commands) {
             Node {
                 position_type: PositionType::Absolute,
                 width: percent(100),
-                bottom: px(52),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: px(14),
+                bottom: px(44),
+                justify_content: JustifyContent::Center,
                 ..default()
             },
         ))
         .with_children(|root| {
             root.spawn((
-                Readout,
-                Text::default(),
-                TextFont::from_font_size(26.0),
-                TextColor(INK),
-            ));
-            root.spawn((
                 Node {
-                    width: px(BAR_WIDTH),
-                    height: px(18),
-                    border_radius: BorderRadius::all(px(9)),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(10),
+                    min_width: px(BAR_WIDTH + 80.0),
+                    padding: UiRect::new(px(24), px(24), px(4), px(12)),
+                    border_radius: BorderRadius::all(px(14)),
                     ..default()
                 },
-                BackgroundColor(Color::srgb(0.82, 0.80, 0.74)),
+                BackgroundColor(PANEL),
             ))
-            .with_children(|bar| {
-                // The green zone in the middle.
-                let zone = BAR_WIDTH * IN_TUNE / SPAN;
-                bar.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px((BAR_WIDTH - zone) / 2.0),
-                        width: px(zone),
-                        height: percent(100),
-                        ..default()
-                    },
-                    BackgroundColor(GOOD.with_alpha(0.45)),
-                ));
-                bar.spawn((
-                    Needle,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: px(-7),
-                        width: px(NEEDLE_WIDTH),
-                        height: px(32),
-                        border_radius: BorderRadius::all(px(4)),
-                        ..default()
-                    },
-                    BackgroundColor(INK),
-                    Visibility::Hidden,
-                ));
-            });
+            .with_children(spawn_contents);
+        });
+}
+
+fn spawn_contents(panel: &mut ChildSpawnerCommands) {
+    panel.spawn((
+        Readout,
+        Text::default(),
+        TextFont::from_font_size(26.0),
+        TextColor(INK),
+    ));
+    panel
+        .spawn((
+            Node {
+                width: px(BAR_WIDTH),
+                height: px(18),
+                border_radius: BorderRadius::all(px(9)),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.82, 0.80, 0.74)),
+        ))
+        .with_children(|bar| {
+            // The green zone in the middle.
+            let zone = BAR_WIDTH * IN_TUNE / SPAN;
+            bar.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px((BAR_WIDTH - zone) / 2.0),
+                    width: px(zone),
+                    height: percent(100),
+                    ..default()
+                },
+                BackgroundColor(GOOD.with_alpha(0.45)),
+            ));
+            bar.spawn((
+                Needle,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: px(-7),
+                    width: px(NEEDLE_WIDTH),
+                    height: px(32),
+                    border_radius: BorderRadius::all(px(4)),
+                    ..default()
+                },
+                BackgroundColor(INK),
+                Visibility::Hidden,
+            ));
         });
 }
 
@@ -120,12 +137,15 @@ fn update_tuner(
     target: Res<TunerTarget>,
     voice: Res<VoicePitch>,
     preview: Res<Preview>,
+    song: Res<Song>,
     mut readout: Single<&mut Text, With<Readout>>,
     needle: Single<(&mut Node, &mut BackgroundColor, &mut Visibility), With<Needle>>,
 ) {
     let (mut node, mut color, mut visibility) = needle.into_inner();
     let off = target.0.zip(voice.midi).map(|(target, sung)| sung - target);
 
+    // Named the way the song writes its notes.
+    let note_name = |midi| spelled_note_name(midi, song.flats);
     readout.0 = match (target.0, voice.midi, off) {
         (None, ..) => String::new(),
         (Some(target), ..) if preview.active() => format!("Hör zu: {}", note_name(target)),

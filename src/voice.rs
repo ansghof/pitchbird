@@ -58,7 +58,8 @@ impl Plugin for VoicePlugin {
             .init_resource::<MicStatus>()
             // Opened on leaving the menu: the browser only allows it after a
             // click, and nobody is asked for access before they need it.
-            .add_systems(OnExit(AppState::Menu), open_microphone)
+            .add_systems(OnEnter(AppState::Calibration), open_microphone)
+            .add_systems(OnEnter(AppState::Playing), open_microphone)
             .add_systems(PreUpdate, update_pitch.after(bevy::input::InputSystems));
     }
 }
