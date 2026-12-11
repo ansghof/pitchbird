@@ -2,12 +2,12 @@
 //! note, which become the [`VoiceRange`] that maps pitch to flight height.
 //!
 //! A note is accepted once it has been held steadily for a moment (or right
-//! away with Enter).
+//! away with Enter). The range is stored, and songs only unlock once it is set.
 
 use bevy::prelude::*;
 
 use crate::AppState;
-use crate::voice::{MicStatus, VoicePitch, VoiceRange, median};
+use crate::voice::{Calibrated, MicStatus, VoicePitch, VoiceRange, median};
 
 pub struct CalibrationPlugin;
 
@@ -105,6 +105,7 @@ fn start_calibration(mut commands: Commands) {
 }
 
 /// Records a note for the current step once it is held, or on Enter.
+#[allow(clippy::too_many_arguments)]
 fn capture_note(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
@@ -112,6 +113,7 @@ fn capture_note(
     mut hold: ResMut<Hold>,
     mut step: ResMut<CalibrationStep>,
     mut range: ResMut<VoiceRange>,
+    mut calibrated: ResMut<Calibrated>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let held = hold.update(pitch.midi, time.delta_secs());
@@ -127,6 +129,8 @@ fn capture_note(
         CalibrationStep::High { low } => {
             if midi - low >= MIN_RANGE {
                 *range = VoiceRange { low, high: midi };
+                range.store();
+                calibrated.0 = true;
                 next.set(AppState::Menu);
             }
         }

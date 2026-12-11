@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use crate::AppState;
 use crate::mic::Microphone;
 use crate::pitch;
+use crate::storage;
 
 /// Lowest and highest note the player can sing, set during calibration.
 #[derive(Resource, Debug, Clone, Copy)]
@@ -20,6 +21,39 @@ pub struct VoiceRange {
     /// Highest comfortable pitch, as a (fractional) MIDI note number.
     pub high: f32,
 }
+
+/// Where the range is kept between runs.
+const RANGE_KEY: &str = "voice_range";
+/// Anything narrower than this is no range, but a mistake.
+const NARROWEST: f32 = 2.0;
+
+impl VoiceRange {
+    fn to_text(self) -> String {
+        format!("{} {}", self.low, self.high)
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let (low, high) = text.trim().split_once(' ')?;
+        let (low, high): (f32, f32) = (low.parse().ok()?, high.parse().ok()?);
+        (low.is_finite() && high.is_finite() && high - low >= NARROWEST && low > 0.0)
+            .then_some(Self { low, high })
+    }
+
+    /// Remembers this range for the next run.
+    pub fn store(self) {
+        storage::save(RANGE_KEY, &self.to_text());
+    }
+
+    /// The range from an earlier run, if the player calibrated once.
+    fn stored() -> Option<Self> {
+        Self::parse(&storage::load(RANGE_KEY)?)
+    }
+}
+
+/// Whether the player has set their range, now or in an earlier run. Songs
+/// are only playable then.
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct Calibrated(pub bool);
 
 impl Default for VoiceRange {
     fn default() -> Self {
@@ -53,7 +87,9 @@ pub struct VoicePlugin;
 
 impl Plugin for VoicePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<VoiceRange>()
+        let stored = VoiceRange::stored();
+        app.insert_resource(stored.unwrap_or_default())
+            .insert_resource(Calibrated(stored.is_some()))
             .init_resource::<VoicePitch>()
             .init_resource::<MicStatus>()
             // Opened on leaving the menu: the browser only allows it after a
@@ -169,6 +205,27 @@ fn update_pitch(
 
 #[cfg(test)]
 mod tests {
+    use super::VoiceRange;
+
+    #[test]
+    fn a_stored_range_reads_back() {
+        let range = VoiceRange {
+            low: 52.25,
+            high: 71.5,
+        };
+        let back = VoiceRange::parse(&range.to_text()).unwrap();
+        assert_eq!((back.low, back.high), (52.25, 71.5));
+    }
+
+    #[test]
+    fn nonsense_is_not_a_range() {
+        for text in [
+            "", "60", "a b", "70 60", "60 61", "NaN 70", "0 70", "60 70 80",
+        ] {
+            assert!(VoiceRange::parse(text).is_none(), "{text:?}");
+        }
+    }
+
     use super::Smoother;
 
     #[test]

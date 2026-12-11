@@ -19,6 +19,7 @@ mod screen;
 mod settings;
 mod songs;
 mod staff;
+mod storage;
 mod tuner;
 mod voice;
 

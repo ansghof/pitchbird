@@ -11,6 +11,8 @@ Ein Spiel in Rust mit [Bevy](https://bevyengine.org): Ein Vogel fliegt von links
 
 Das Spiel nutzt das Standardmikrofon des Systems (im Browser fragt es nach der Erlaubnis). In der Kalibrierung singst du erst deinen tiefsten, dann deinen höchsten Ton und hältst ihn jeweils kurz. Ohne Mikrofon kannst du die Stimme mit der Tastatur simulieren.
 
+Beim ersten Start sind die Lieder gesperrt, bis du kalibriert hast. Dein Stimmumfang wird gespeichert und beim nächsten Mal wieder geladen: auf dem Desktop als Datei `voice_range` im Ordner `pitchbird` deines Konfigurationsordners (unter Windows `%APPDATA%`), im Browser im lokalen Speicher der Seite. „Stimme kalibrieren“ im Menü überschreibt ihn.
+
 ## Spielen
 
 Triff die Töne, damit der Vogel die Noten frisst. Das Stimmgerät unten zeigt den nächsten Zielton, deinen Ton und wie viele Halbtöne dazwischen liegen. Du singst die Töne, die auf den Linien stehen. Passend zu deiner kalibrierten Stimmlage wird das Lied um ganze Oktaven verschoben: Ein C bleibt ein C, nur höher oder tiefer. Passt das Lied so nicht in deine Stimme, wird es um einzelne Halbtöne verschoben, und eine Meldung oben im Bild sagt dir das.

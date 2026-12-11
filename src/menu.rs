@@ -9,6 +9,7 @@ use bevy::window::FileDragAndDrop;
 use crate::AppState;
 use crate::level::Song;
 use crate::songs;
+use crate::voice::Calibrated;
 
 pub struct MenuPlugin;
 
@@ -38,10 +39,21 @@ struct Hint;
 
 const INK: Color = Color::srgb(0.15, 0.15, 0.2);
 const GREY: Color = Color::srgb(0.2, 0.22, 0.28);
+/// Wide enough for the longest song title with room to spare.
+const BUTTON_WIDTH: f32 = 420.0;
 const BUTTON_IDLE: Color = Color::srgb(0.20, 0.33, 0.55);
 const BUTTON_HOVER: Color = Color::srgb(0.27, 0.43, 0.70);
+/// A button that should be pressed next.
+const BUTTON_CALL: Color = Color::srgb(0.82, 0.40, 0.08);
+const BUTTON_LOCKED: Color = Color::srgb(0.62, 0.64, 0.70);
 
-fn spawn_menu(mut commands: Commands) {
+fn spawn_menu(mut commands: Commands, calibrated: Res<Calibrated>) {
+    let calibrated = calibrated.0;
+    let (songs_look, calibrate_look) = if calibrated {
+        (Look::Normal, Look::Normal)
+    } else {
+        (Look::Locked, Look::Call)
+    };
     commands
         .spawn((
             DespawnOnExit(AppState::Menu),
@@ -61,9 +73,17 @@ fn spawn_menu(mut commands: Commands) {
                 TextFont::from_font_size(56.0),
                 TextColor(INK),
             ));
+            if !calibrated {
+                root.spawn((
+                    Text::new("Bevor es losgeht: Sing kurz deinen tiefsten und höchsten Ton,\ndamit die Lieder zu deiner Stimme passen."),
+                    TextFont::from_font_size(22.0),
+                    TextColor(INK),
+                    TextLayout::justify(Justify::Center),
+                ));
+            }
             // The songs in two columns.
             root.spawn(Node {
-                width: px(740),
+                width: px(2.0 * BUTTON_WIDTH + 20.0),
                 flex_wrap: FlexWrap::Wrap,
                 justify_content: JustifyContent::Center,
                 column_gap: px(16),
@@ -77,7 +97,7 @@ fn spawn_menu(mut commands: Commands) {
                     } else {
                         song.title.to_string()
                     };
-                    button(grid, &label, MenuAction::Play(index));
+                    button(grid, &label, MenuAction::Play(index), songs_look);
                 }
             });
             root.spawn(Node {
@@ -85,8 +105,8 @@ fn spawn_menu(mut commands: Commands) {
                 ..default()
             })
             .with_children(|row| {
-                button(row, "Stimme kalibrieren", MenuAction::Calibrate);
-                button(row, "Einstellungen", MenuAction::Settings);
+                button(row, "Stimme kalibrieren", MenuAction::Calibrate, calibrate_look);
+                button(row, "Einstellungen", MenuAction::Settings, Look::Normal);
             });
             // Browsers do not hand dropped files to the game.
             let hint = if cfg!(target_arch = "wasm32") {
@@ -103,28 +123,56 @@ fn spawn_menu(mut commands: Commands) {
         });
 }
 
-fn button(parent: &mut ChildSpawnerCommands, label: &str, action: MenuAction) {
-    parent
-        .spawn((
-            Button,
-            Hovered::default(),
-            action,
-            Node {
-                width: px(360),
-                height: px(48),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                border_radius: BorderRadius::all(px(12)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_IDLE),
-        ))
-        .with_child((
-            Text::new(label),
-            TextFont::from_font_size(21.0),
-            TextColor(Color::WHITE),
-        ))
-        .observe(on_activate);
+/// How a button is offered.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Normal,
+    /// Greyed out and without effect.
+    Locked,
+    /// What to press next.
+    Call,
+}
+
+/// Marks the button that is called out, so that hovering keeps its colour.
+#[derive(Component)]
+struct Call;
+
+fn button(parent: &mut ChildSpawnerCommands, label: &str, action: MenuAction, look: Look) {
+    let node = Node {
+        width: px(BUTTON_WIDTH),
+        height: px(48),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        border_radius: BorderRadius::all(px(12)),
+        ..default()
+    };
+    let text = (
+        Text::new(label),
+        TextFont::from_font_size(21.0),
+        TextColor(Color::WHITE),
+    );
+    if look == Look::Locked {
+        parent
+            .spawn((node, BackgroundColor(BUTTON_LOCKED)))
+            .with_child(text);
+        return;
+    }
+    let color = if look == Look::Call {
+        BUTTON_CALL
+    } else {
+        BUTTON_IDLE
+    };
+    let mut button = parent.spawn((
+        Button,
+        Hovered::default(),
+        action,
+        node,
+        BackgroundColor(color),
+    ));
+    if look == Look::Call {
+        button.insert(Call);
+    }
+    button.with_child(text).observe(on_activate);
 }
 
 fn on_activate(
@@ -146,11 +194,16 @@ fn on_activate(
 
 /// Plays a MIDI file as soon as it is dropped onto the window.
 fn load_dropped_song(
+    calibrated: Res<Calibrated>,
     mut drops: MessageReader<FileDragAndDrop>,
     mut song: ResMut<Song>,
     mut hint: Single<&mut Text, With<Hint>>,
     mut next: ResMut<NextState<AppState>>,
 ) {
+    if !calibrated.0 {
+        drops.clear();
+        return;
+    }
     for event in drops.read() {
         let FileDragAndDrop::DroppedFile { path_buf, .. } = event else {
             continue;
@@ -169,9 +222,10 @@ fn load_dropped_song(
     }
 }
 
-fn hover_colors(mut buttons: Query<(&Hovered, &mut BackgroundColor), Changed<Hovered>>) {
-    for (hovered, mut color) in &mut buttons {
-        color.0 = if hovered.0 { BUTTON_HOVER } else { BUTTON_IDLE };
+fn hover_colors(mut buttons: Query<(&Hovered, &mut BackgroundColor, Has<Call>), Changed<Hovered>>) {
+    for (hovered, mut color, called) in &mut buttons {
+        let idle = if called { BUTTON_CALL } else { BUTTON_IDLE };
+        color.0 = if hovered.0 { BUTTON_HOVER } else { idle };
     }
 }
 
